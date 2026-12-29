@@ -32,6 +32,9 @@ BENCHES = ("legal", "visual", "code")
 PROMPT_VERSION = 1            # raise this if you edit any prompt below
 MAX_PIXELS = 1_000_000        # larger images are shrunk so they fit in 8 GB
 CODE_SECONDS = 30             # time limit for one coding answer
+# HumanEval/32 can't be graded: its published test passes arguments in the wrong order, and even
+# with that corrected, the official solution fails on 7 of its 886 inputs.
+UNGRADABLE = {"HumanEval/32"}
 FINISH = "Think it through briefly, then finish with one line in this form:\nAnswer: "
 
 
@@ -99,25 +102,20 @@ def load_visual():
     return items
 
 
-def repair_test(test):
-    """HumanEval/32's published test swaps its arguments, so no answer can pass it.
-    It should check that the returned x really is a zero of the polynomial."""
-    return test.replace("assert _poly(*candidate(*inp), inp) <=",
-                        "assert abs(_poly(*inp, candidate(*inp))) <=")
-
-
 def load_code():
     from datasets import load_dataset
     rows = load_dataset("evalplus/humanevalplus", split="test")
     items = []
     for r in rows:
+        if r["task_id"] in UNGRADABLE:
+            continue
         if "def check(" not in r["test"]:
             raise ValueError(f"{r['task_id']}: unexpected test format")
         prompt = ("Complete this Python function. Reply with the whole function, including any "
                   "imports, in one ```python code block.\n\n"
                   f"```python\n{r['prompt'].rstrip()}\n```")
         items.append(dict(id=r["task_id"], key=r["task_id"], prompt=prompt, image=None,
-                          group="all", gold=None, stub=r["prompt"], test=repair_test(r["test"]),
+                          group="all", gold=None, stub=r["prompt"], test=r["test"],
                           entry_point=r["entry_point"], solution=r["canonical_solution"]))
     return items
 

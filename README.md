@@ -19,7 +19,7 @@ Later: a bigger model, real GitHub bug fixing (SWE-bench), and small updates whi
 |---|---|---|---|
 | `legal` | LEXam, 4 options | about 1,655 | letter match |
 | `visual` | MathVista testmini | 1,000 | option or number match |
-| `code` | HumanEval+ | 164 | running the answer against tests |
+| `code` | HumanEval+ | 163 (one broken problem left out) | running the answer against tests |
 
 ## Setup (once)
 
@@ -90,4 +90,4 @@ pip install pytest && pytest
 
 - Don't train on any of these questions. MathVista's licence also forbids it.
 - MathVista was built from 31 older datasets, so visual training data must be checked for overlap.
-- HumanEval+ has only 164 questions, so it can only show large differences. Add MBPP+ before the final comparison.
+- HumanEval+ has only 163 usable questions, so it can only show large differences. Add MBPP+ before the final comparison.
