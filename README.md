@@ -68,7 +68,7 @@ One question in five is a practice (`dev`) question. Use those for trying settin
 
 - **score** with its **95% range**: a wide range means too few questions.
 - **unreadable**: no final answer could be found. Counts as wrong. Above 10%, the score partly measures formatting.
-- **cut off**: hit the length limit. If this is common, try `--max-new-tokens 2048 --out results/longer`.
+- **cut off**: hit the length limit. Law and visual answers are then asked for a final answer, so they still count.
 
 Every answer is in `results/original_dev/*.jsonl`. Read a few wrong ones by hand.
 

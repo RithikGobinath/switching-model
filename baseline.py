@@ -32,7 +32,7 @@ os.environ["USE_HUB_KERNELS"] = "0"
 
 MODEL = "Qwen/Qwen3.5-2B"
 BENCHES = ("legal", "visual", "code")
-PROMPT_VERSION = 1            # raise this if you edit any prompt below
+PROMPT_VERSION = 2            # raise this if you edit any prompt below
 MAX_PIXELS = 1_000_000        # larger images are shrunk so they fit in 8 GB
 BATCH_CHARS = 42_000          # most prompt text answered at once; more overflows 8 GB
 CODE_SECONDS = 30             # time limit for one coding answer
@@ -144,9 +144,12 @@ def final_answer(text):
         out = hits[-1]
     else:
         boxed = re.findall(r"\\boxed\{((?:[^{}]|\{[^{}]*\})*)\}", text)
-        if not boxed:
+        if boxed:
+            out = boxed[-1]
+        elif len(text.strip()) <= 40 and "\n" not in text.strip():
+            out = text.strip()                      # the whole reply is just the answer
+        else:
             return None
-        out = boxed[-1]
     inner = re.search(r"\\boxed\{((?:[^{}]|\{[^{}]*\})*)\}", out)
     if inner:
         out = inner.group(1)
@@ -301,31 +304,51 @@ def shrink(image):
     return image
 
 
-def generate(model, processor, items, max_new_tokens):
-    """Returns [(text, tokens written, cut off?)] in the order given."""
+def write(model, processor, texts, images, max_new_tokens):
+    """Continues each text. Returns [(what was written, tokens, hit the limit?)]."""
     import torch
-    chats = []
-    for i in items:
-        content = [{"type": "image", "image": shrink(i["image"]())}] if i["image"] is not None else []
-        chats.append([{"role": "user", "content": content + [{"type": "text", "text": i["prompt"]}]}])
     processor.tokenizer.padding_side = "left"
-    template = processor.chat_template or ""
-    extra = {"enable_thinking": False} if "enable_thinking" in str(template) else {}
-    inputs = processor.apply_chat_template(
-        chats, add_generation_prompt=True, tokenize=True, return_dict=True, return_tensors="pt",
-        processor_kwargs={"padding": True}, **extra).to(model.device)
+    inputs = processor(text=texts, images=images, padding=True, return_tensors="pt").to(model.device)
     eos = model.generation_config.eos_token_id
     eos = set(eos if isinstance(eos, (list, tuple)) else [eos])
-    pad = processor.tokenizer.pad_token_id
     with torch.inference_mode():
         out = model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False,
-                             temperature=None, top_p=None, top_k=None, pad_token_id=pad)
+                             temperature=None, top_p=None, top_k=None,
+                             pad_token_id=processor.tokenizer.pad_token_id)
     results = []
     for row in out[:, inputs["input_ids"].shape[1]:].tolist():
         stop = next((k for k, t in enumerate(row) if t in eos), None)
         kept = row if stop is None else row[:stop]
         results.append((processor.tokenizer.decode(kept, skip_special_tokens=True), len(kept),
                         stop is None))
+    return results
+
+
+def generate(model, processor, items, max_new_tokens):
+    """Answers a group of questions. Returns [(text, tokens, hit the limit?)] in the order given.
+
+    If a law or visual answer runs out of room, the model is asked to commit to a final answer
+    from what it has written so far, so long reasoning isn't simply marked wrong.
+    """
+    extra = {"enable_thinking": False} if "enable_thinking" in str(processor.chat_template) else {}
+    texts, images = [], []
+    for i in items:
+        content = [{"type": "text", "text": i["prompt"]}]
+        if i["image"] is not None:
+            images.append([shrink(i["image"]())])
+            content.insert(0, {"type": "image"})
+        texts.append(processor.apply_chat_template([{"role": "user", "content": content}],
+                                                   add_generation_prompt=True, tokenize=False, **extra))
+    results = write(model, processor, texts, images or None, max_new_tokens)
+    unfinished = [k for k, r in enumerate(results) if r[2] and "entry_point" not in items[k]]
+    for at in range(0, len(unfinished), 4):
+        some = unfinished[at:at + 4]
+        finals = write(model, processor, [texts[k] + results[k][0] + "\n\nAnswer:" for k in some],
+                       [images[k] for k in some] if images else None, 24)
+        for k, (final, extra_tokens, _) in zip(some, finals):
+            text, tokens, _ = results[k]
+            results[k] = (f"{text}\n\nAnswer:{final.splitlines()[0] if final.strip() else ''}",
+                          tokens + extra_tokens, True)
     return results
 
 
