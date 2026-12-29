@@ -18,7 +18,7 @@ Later: a bigger model, real GitHub bug fixing (SWE-bench), and small updates whi
 | Name | Benchmark | Questions | Graded by |
 |---|---|---|---|
 | `legal` | LEXam, 4 options | about 1,655 | letter match |
-| `visual` | MathVista testmini | 1,000 | option or number match |
+| `visual` | MathVision, a fixed sample | 1,250 of 3,040 | option letter, or value for open answers |
 | `code` | HumanEval+ | 163 (one broken problem left out) | running the answer against tests |
 
 ## Setup (once)
@@ -88,6 +88,6 @@ pip install pytest && pytest
 
 ## Before training the specialists
 
-- Don't train on any of these questions. MathVista's licence also forbids it.
-- MathVista was built from 31 older datasets, so visual training data must be checked for overlap.
+- Don't train on any of these questions. That includes the MathVision questions left out of the sample.
+- MathVision's questions come from maths contests, so check visual training data for copies of them.
 - HumanEval+ has only 163 usable questions, so it can only show large differences. Add MBPP+ before the final comparison.

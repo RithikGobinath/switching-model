@@ -6,7 +6,7 @@
     python baseline.py --split test --n 0  the full baseline, on every test question
 
 Benchmarks: legal  = LEXam, 4-option multiple choice
-            visual = MathVista testmini
+            visual = MathVision, a fixed sample of 1,250 questions
             code   = HumanEval+
 
 Every answer is saved as soon as it is graded, so you can stop and rerun the same
@@ -32,7 +32,8 @@ os.environ["USE_HUB_KERNELS"] = "0"
 
 MODEL = "Qwen/Qwen3.5-2B"
 BENCHES = ("legal", "visual", "code")
-PROMPT_VERSION = 2            # raise this if you edit any prompt below
+PROMPT_VERSION = 3            # raise this if you edit any prompt below
+VISUAL_QUESTIONS = 1250       # of MathVision's 3,040: enough for about +/-3 points, in reasonable time
 MAX_PIXELS = 1_000_000        # larger images are shrunk so they fit in 8 GB
 BATCH_CHARS = 42_000          # most prompt text answered at once; more overflows 8 GB
 CODE_SECONDS = 30             # time limit for one coding answer
@@ -94,16 +95,26 @@ def load_legal():
 
 def load_visual():
     from datasets import load_dataset
-    rows = load_dataset("AI4Math/MathVista", split="testmini")
+    rows = load_dataset("MathLLMs/MathVision", split="test")
     items = []
     for at, r in enumerate(rows.remove_columns("decoded_image")):
-        # images are opened only when needed: all 1,000 at once would fill the laptop's memory
-        items.append(dict(id=str(r["pid"]), key=str(r["pid"]),
-                          image=lambda at=at: rows[at]["decoded_image"],
-                          prompt=f"{r['query']}\n\n{FINISH}<your answer>",
-                          group=r["question_type"], gold=r["answer"], choices=r["choices"],
-                          answer_type=r["answer_type"], precision=r["precision"]))
-    return items
+        def tidy(text, several="<image2>" in r["question"]):
+            # every picture for a question is merged into one image
+            return re.sub(r"\s*<image(\d+)>", r" (picture \1)" if several else "", text).strip()
+        options = [tidy(o) for o in r["options"]]
+        letters = "ABCDE"[:len(options)]
+        prompt = tidy(r["question"])
+        if options == list(letters) and options:
+            prompt += f"\n\nThe options {letters[0]} to {letters[-1]} are shown in the image."
+        elif options:
+            prompt += "\n\n" + "\n".join(f"{l}) {o}" for l, o in zip(letters, options))
+        prompt += f"\n\n{FINISH}" + ("<letter>" if options else "<your answer>")
+        # images are opened only when needed: all of them at once would fill the laptop's memory
+        items.append(dict(id=r["id"], key=r["id"], prompt=prompt, choices=options or None,
+                          image=lambda at=at: rows[at]["decoded_image"], gold=r["answer"],
+                          group="multiple choice" if options else "open answer"))
+    items.sort(key=lambda i: sha(f"visual sample:{i['id']}"))
+    return items[:VISUAL_QUESTIONS]
 
 
 def load_code():
@@ -136,23 +147,33 @@ def choose(bench, items, split, n, seed):
 
 # ---------------------------------------------------------------- grading
 
+def unbox(text):
+    """What is inside the last \\boxed{...}, however deeply its braces nest, or None."""
+    start = text.rfind("\\boxed{")
+    if start < 0:
+        return None
+    depth, begin = 0, start + len("\\boxed{")
+    for at in range(begin - 1, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[at], 0)
+        if depth == 0:
+            return text[begin:at]
+    return None
+
+
 def final_answer(text):
     """The text after the last 'Answer:', without markdown or LaTeX wrapping."""
     text = text.split("</think>")[-1]
     hits = re.findall(r"(?:answer|antwort)\W{0,4}[:：]\s*([^\n]+)", text, flags=re.I)
     if hits:
         out = hits[-1]
+    elif unbox(text) is not None:
+        out = unbox(text)
+    elif len(text.strip()) <= 40 and "\n" not in text.strip():
+        out = text.strip()                              # the whole reply is just the answer
     else:
-        boxed = re.findall(r"\\boxed\{((?:[^{}]|\{[^{}]*\})*)\}", text)
-        if boxed:
-            out = boxed[-1]
-        elif len(text.strip()) <= 40 and "\n" not in text.strip():
-            out = text.strip()                      # the whole reply is just the answer
-        else:
-            return None
-    inner = re.search(r"\\boxed\{((?:[^{}]|\{[^{}]*\})*)\}", out)
-    if inner:
-        out = inner.group(1)
+        return None
+    if unbox(out) is not None:
+        out = unbox(out)
     out = re.sub(r"\\(?:text|mathrm|mathbf)\{([^{}]*)\}", r"\1", out)
     out = out.replace("**", "").replace("$", "").replace("`", "")
     out = out.replace("\\(", "").replace("\\)", "").strip().strip("<>").strip()
@@ -183,48 +204,97 @@ def pick_choice(answer, choices):
     return None
 
 
-def read_number(text):
-    """The number an answer states: '1,200 g', 'x = 5', '3/4', '\\frac{3}{4}'."""
-    text = text.split("=")[-1].replace("−", "-").replace("\\%", "%")
-    text = re.sub(r"\\d?frac\{(-?[\d.]+)\}\{(-?[\d.]+)\}", r"\1/\2", text)
-    text = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text)
-    m = re.search(r"(-?\d*\.?\d+(?:[eE][-+]?\d+)?)(?:\s*/\s*(\d*\.?\d+))?", text)
-    if not m:
+def value_of(text):
+    """The value of an answer such as '7/3', '4\\sqrt{2}', '\\frac{16}{7}' or '25\\pi', else None."""
+    t = re.split(r"\\approx|≈", str(text))[0].split("=")[-1]
+    t = re.sub(r"\\boxed\{(.*)\}", r"\1", t.replace("$", "")).replace("−", "-").replace("\\%", "%")
+    t = re.sub(r"\\(?:left|right|displaystyle|[,;!: ])|~", " ", t)
+    t = re.sub(r"\^\s*\{?\s*\\circ\s*\}?|°|\\circ|\\degree|%", " ", t)
+    t = re.sub(r"\\(?:mathrm|text|mathbf|operatorname)\s*\{[^{}]*\}(?:\s*\^\s*\{?\d\}?)?", " ", t)
+    t = re.sub(r"\{\s*[a-z ]{3,}\s*\}", " ", t)                    # units such as {degrees}
+    t = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", t)
+    t = t.replace("\\dfrac", "\\frac").replace("\\tfrac", "\\frac")
+    t = re.sub(r"\\cdot|\\times|×|·", "*", t).replace("\\pi", " pi ").replace("π", " pi ")
+    t = re.sub(r"√\s*(\d+)", r" sqrt(\1) ", t).replace("√", "sqrt")
+    t = re.sub(r"\\sqrt\s*(\d)", r"\\sqrt{\1}", re.sub(r"(\\frac\s*\{[^{}]*\})\s*(\d)", r"\1{\2}", t))
+    for _ in range(12):                                          # innermost braces first
+        new = re.sub(r"\\frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}", r" ((\1)/(\2)) ", t)
+        new = re.sub(r"\\sqrt\s*\{([^{}]*)\}", r" sqrt(\1) ", new)
+        new = re.sub(r"\^\s*\{([^{}]*)\}", r"**(\1)", new)
+        if new == t:
+            break
+        t = new
+    t = t.replace("^", "**").strip().rstrip(".")
+    t = re.sub(r"(?:\s+|(?<=[\d)]))(?:sq(?:uare)?\.?\s*)?[a-zA-Z]+\.?(?:\s*(?:\*\*\s*\(?\d\)?|[²³]))?$",
+               lambda m: m.group(0) if m.group(0).strip() == "pi" else "", t)     # a unit at the end
+    t = re.sub(r"(?<=[\d)])\s*(?=sqrt|pi|\()|(?<=pi)\s*(?=[\d(]|sqrt)", "*", t)
+    try:
+        value = evaluate(ast.parse(t.strip(), mode="eval").body)
+        return float(value) if math.isfinite(value) else None
+    except (SyntaxError, ValueError, TypeError, ZeroDivisionError, OverflowError, RecursionError):
         return None
-    value = float(m.group(1))
-    if m.group(2):
-        if float(m.group(2)) == 0:
-            return None
-        value /= float(m.group(2))
-    return value
+
+
+def evaluate(node):
+    """Works out plain arithmetic only: anything else is refused."""
+    if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+        return node.value
+    if isinstance(node, ast.Name) and node.id == "pi":
+        return math.pi
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        return -evaluate(node.operand) if isinstance(node.op, ast.USub) else evaluate(node.operand)
+    if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "sqrt" and len(node.args) == 1:
+        return math.sqrt(evaluate(node.args[0]))
+    if isinstance(node, ast.BinOp):
+        a, b = evaluate(node.left), evaluate(node.right)
+        if isinstance(node.op, ast.Add):
+            return a + b
+        if isinstance(node.op, ast.Sub):
+            return a - b
+        if isinstance(node.op, ast.Mult):
+            return a * b
+        if isinstance(node.op, ast.Div):
+            return a / b
+        if isinstance(node.op, ast.Pow) and abs(b) <= 64:
+            return float(a) ** b
+    raise ValueError("not plain arithmetic")
+
+
+def first_number(text):
+    m = re.search(r"-?\d*\.?\d+", re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text))
+    return float(m.group()) if m else None
+
+
+def same_answer(answer, gold):
+    """Is an open answer right? Returns (correct?, readable?)."""
+    def squash(t):
+        return re.sub(r"\\left|\\right|\\boxed|[\s${}]", "", str(t)).lower().rstrip(".")
+    if squash(answer) == squash(gold):
+        return True, True
+    want = value_of(gold)
+    if want is None:                                  # e.g. '3 and 6' or '(3,-4)': must match as text
+        return False, True
+    got = value_of(answer)
+    if got is None:                                   # e.g. '60 bricks in total'
+        numbers = re.findall(r"\d*\.?\d+", answer)
+        got = first_number(answer) if len(numbers) == 1 else None
+    if got is None:
+        return False, False
+    exact = re.fullmatch(r"\$?-?[\d.]+\$?", gold.strip())
+    # decimals such as 5.657 are accepted for 4*sqrt(2), but whole numbers must match exactly
+    return abs(got - want) <= (1e-6 if exact else 1e-3) * max(1.0 if exact else 0.0, abs(want)), True
 
 
 def grade_text(bench, item, text):
     """Returns (what was read, correct?, readable?)."""
     answer = final_answer(text)
-    if bench == "legal":
-        i = pick_choice(answer, item["choices"])
-        return (None, False, False) if i is None else ("ABCD"[i], "ABCD"[i] == item["gold"], True)
     if item["choices"]:
         i = pick_choice(answer, item["choices"])
-        if i is None:
-            return None, False, False
-        return item["choices"][i], plain(item["choices"][i]) == plain(item["gold"]), True
+        return (None, False, False) if i is None else ("ABCDE"[i], "ABCDE"[i] == item["gold"], True)
     if answer is None:
         return None, False, False
-    if item["answer_type"] == "list":
-        got = [float(x) for x in re.findall(r"-?\d*\.?\d+", answer)]
-        want = [float(x) for x in re.findall(r"-?\d*\.?\d+", item["gold"])]
-        return str(got), bool(got) and got == want, bool(got)
-    if item["answer_type"] in ("integer", "float"):
-        value = read_number(answer)
-        if value is None:
-            return None, False, False
-        if item["answer_type"] == "integer":
-            return value, int(value) == int(float(item["gold"])), True
-        digits = int(item["precision"] or 1)
-        return value, abs(round(value, digits) - round(float(item["gold"]), digits)) < 1e-9, True
-    return answer, plain(answer) == plain(item["gold"]), True
+    correct, readable = same_answer(answer, item["gold"])
+    return answer if readable else None, correct, readable
 
 
 def find_code(text, entry_point):
@@ -510,16 +580,8 @@ def selftest(only, sandboxed):
                 print("  PROBLEM: an empty answer passed")
                 ok = False
         else:
-            missed = []
-            for i in items:
-                if i["choices"]:
-                    gold = i["gold"] if bench == "legal" else \
-                        "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[[plain(c) for c in i["choices"]].index(plain(i["gold"]))] \
-                        if plain(i["gold"]) in [plain(c) for c in i["choices"]] else i["gold"]
-                else:
-                    gold = i["gold"]
-                if not grade_text(bench, i, f"Some reasoning.\nAnswer: {gold}")[1]:
-                    missed.append(i["id"])
+            missed = [i["id"] for i in items
+                      if not grade_text(bench, i, f"Some reasoning.\nAnswer: {i['gold']}")[1]]
             print(f"  correct answers graded as correct: {len(items) - len(missed)}/{len(items)}")
             if missed:
                 print("  PROBLEM ids:", ", ".join(missed[:20]))
