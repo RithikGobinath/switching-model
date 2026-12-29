@@ -2,6 +2,20 @@
 
 Scores of the original Qwen3.5 2B, before any training. The model's full answers stay on the laptop.
 
+## v2 (29 December 2026): the corrected baseline, in progress
+
+Same model and questions as v1, with a 2,048-token limit, no placeholder in the prompt, and a forced final answer for law and visual when the limit is reached.
+
+| Skill | Score | 95% range | Hit the length limit | Unreadable |
+|---|---|---|---|---|
+| Law (LEXam) | running | | | |
+| Visual (MathVision) | not started | | | |
+| Coding (HumanEval+) | 53.1% (69/130) | 44.5-61.4% | 0 | 0 |
+
+**Coding matches v1,** as expected, since only 2 of its answers had hit the old limit. The total is the same, but 4 questions changed: 2 went from wrong to right and 2 from right to wrong.
+
+Settings are in [`v2/run.json`](v2/run.json) and exact counts in [`v2/summary.json`](v2/summary.json).
+
 ## v1 (29 December 2026): superseded, don't compare against it
 
 | Skill | Score | 95% range | Hit the length limit | Unreadable |

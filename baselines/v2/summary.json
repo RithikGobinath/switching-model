@@ -1,0 +1,8 @@
+{
+  "code": {
+    "correct": 69, "answered": 130, "expected": 130,
+    "score": 0.5307692307692308, "low": 0.4453328226886355, "high": 0.614439325881017,
+    "unreadable": 0, "cut_off": 0,
+    "groups": {"all": [69, 130]}
+  }
+}
