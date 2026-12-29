@@ -32,15 +32,17 @@ os.environ["USE_HUB_KERNELS"] = "0"
 
 MODEL = "Qwen/Qwen3.5-2B"
 BENCHES = ("legal", "visual", "code")
-PROMPT_VERSION = 3            # raise this if you edit any prompt below
+PROMPT_VERSION = 4            # raise this if you edit any prompt below
 VISUAL_QUESTIONS = 1250       # of MathVision's 3,040: enough for about +/-3 points, in reasonable time
 MAX_PIXELS = 1_000_000        # larger images are shrunk so they fit in 8 GB
-BATCH_CHARS = 42_000          # most prompt text answered at once; more overflows 8 GB
+BATCH_TOKENS = 11_000         # most text held at once, across all answers; more overflows 8 GB
+CHUNK = 512                   # answers pause this often, so finished ones make room for others
 CODE_SECONDS = 30             # time limit for one coding answer
 # HumanEval/32 can't be graded: its published test passes arguments in the wrong order, and even
 # with that corrected, the official solution fails on 7 of its 886 inputs.
 UNGRADABLE = {"HumanEval/32"}
-FINISH = "Think it through briefly, then finish with one line in this form:\nAnswer: "
+FINISH = 'Think it through briefly. End with a final line that starts with "Answer:" followed by only '
+A_LETTER, A_VALUE = "the letter of the option you choose.", "your final answer."
 
 
 # ---------------------------------------------------------------- questions
@@ -87,7 +89,7 @@ def load_legal():
         uid = r["id"] if seen[r["id"]] == 1 else f"{r['id']}#{seen[r['id']]}"
         listing = "\n".join(f"{l}) {c}" for l, c in zip("ABCD", choices))
         prompt = ("Answer this law exam question. Exactly one option is correct.\n\n"
-                  f"{r['question']}\n\n{listing}\n\n{FINISH}<letter>")
+                  f"{r['question']}\n\n{listing}\n\n{FINISH}{A_LETTER}")
         items.append(dict(id=uid, key=r["question"], prompt=prompt, image=None,
                           group=r["language"], gold="ABCD"[gold], choices=choices))
     return items
@@ -108,7 +110,7 @@ def load_visual():
             prompt += f"\n\nThe options {letters[0]} to {letters[-1]} are shown in the image."
         elif options:
             prompt += "\n\n" + "\n".join(f"{l}) {o}" for l, o in zip(letters, options))
-        prompt += f"\n\n{FINISH}" + ("<letter>" if options else "<your answer>")
+        prompt += f"\n\n{FINISH}{A_LETTER if options else A_VALUE}"
         # images are opened only when needed: all of them at once would fill the laptop's memory
         items.append(dict(id=r["id"], key=r["id"], prompt=prompt, choices=options or None,
                           image=lambda at=at: rows[at]["decoded_image"], gold=r["answer"],
@@ -352,6 +354,13 @@ def run_code(item, code, sandboxed=True):
 
 # ---------------------------------------------------------------- the model
 
+def model_revision(name):
+    """Which exact version of the model is on this machine."""
+    from huggingface_hub import try_to_load_from_cache
+    parts = Path(str(try_to_load_from_cache(name, "config.json"))).parts
+    return parts[parts.index("snapshots") + 1] if "snapshots" in parts else None
+
+
 def load_model(name):
     import torch
     from transformers import AutoModelForMultimodalLM, AutoProcessor
@@ -374,57 +383,137 @@ def shrink(image):
     return image
 
 
-def write(model, processor, texts, images, max_new_tokens):
-    """Continues each text. Returns [(what was written, tokens, hit the limit?)]."""
+def write(model, processor, texts, images, max_new_tokens, allowed=None):
+    """Continues each text. Returns [(what was written, tokens, finished?)].
+
+    allowed optionally lists, for each text, the only tokens it may write."""
     import torch
     processor.tokenizer.padding_side = "left"
     inputs = processor(text=texts, images=images, padding=True, return_tensors="pt").to(model.device)
     eos = model.generation_config.eos_token_id
     eos = set(eos if isinstance(eos, (list, tuple)) else [eos])
+    limits = {"prefix_allowed_tokens_fn": lambda k, _: allowed[k]} if allowed else {}
     with torch.inference_mode():
         out = model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False,
                              temperature=None, top_p=None, top_k=None,
-                             pad_token_id=processor.tokenizer.pad_token_id)
+                             pad_token_id=processor.tokenizer.pad_token_id, **limits)
     results = []
     for row in out[:, inputs["input_ids"].shape[1]:].tolist():
         stop = next((k for k, t in enumerate(row) if t in eos), None)
         kept = row if stop is None else row[:stop]
-        results.append((processor.tokenizer.decode(kept, skip_special_tokens=True), len(kept),
-                        stop is None))
+        text = processor.tokenizer.decode(kept, skip_special_tokens=True)
+        while stop is None and len(kept) > 1 and text.endswith("\ufffd"):
+            kept = kept[:-1]                        # don't pause halfway through a symbol
+            text = processor.tokenizer.decode(kept, skip_special_tokens=True)
+        results.append((text, len(kept), stop is not None))
     return results
 
 
-def generate(model, processor, items, max_new_tokens):
-    """Answers a group of questions. Returns [(text, tokens, hit the limit?)] in the order given.
+class Answer:
+    """One question and what the model has written for it so far."""
 
-    If a law or visual answer runs out of room, the model is asked to commit to a final answer
-    from what it has written so far, so long reasoning isn't simply marked wrong.
-    """
-    extra = {"enable_thinking": False} if "enable_thinking" in str(processor.chat_template) else {}
-    texts, images = [], []
-    for i in items:
-        content = [{"type": "text", "text": i["prompt"]}]
-        if i["image"] is not None:
-            images.append([shrink(i["image"]())])
+    def __init__(self, processor, item):
+        extra = {"enable_thinking": False} if "enable_thinking" in str(processor.chat_template) else {}
+        content = [{"type": "text", "text": item["prompt"]}]
+        pixels = 0
+        if item["image"] is not None:
             content.insert(0, {"type": "image"})
-        texts.append(processor.apply_chat_template([{"role": "user", "content": content}],
-                                                   add_generation_prompt=True, tokenize=False, **extra))
-    results = write(model, processor, texts, images or None, max_new_tokens)
-    unfinished = [k for k, r in enumerate(results) if r[2] and "entry_point" not in items[k]]
-    for at in range(0, len(unfinished), 4):
-        some = unfinished[at:at + 4]
-        finals = write(model, processor, [texts[k] + results[k][0] + "\n\nAnswer:" for k in some],
-                       [images[k] for k in some] if images else None, 24)
-        for k, (final, extra_tokens, _) in zip(some, finals):
-            text, tokens, _ = results[k]
-            results[k] = (f"{text}\n\nAnswer: {(final.strip().splitlines() or [''])[0]}",
-                          tokens + extra_tokens, True)
-    return results
+            width, height = shrink(item["image"]()).size
+            pixels = max(65_536, width * height)
+        self.item, self.text, self.tokens, self.seconds = item, "", 0, 0.0
+        self.prompt = processor.apply_chat_template([{"role": "user", "content": content}],
+                                                    add_generation_prompt=True, tokenize=False, **extra)
+        self.prompt_tokens = len(processor.tokenizer(self.prompt)["input_ids"]) + pixels // 1024
+
+    @property
+    def length(self):
+        return self.prompt_tokens + self.tokens
+
+
+def take(waiting, size, budget):
+    """The next group: up to `size` answers of similar length that fit in memory together."""
+    waiting.sort(key=lambda a: a.length)
+    count = 1
+    while count < min(size, len(waiting)) and waiting[count].length * (count + 1) <= budget:
+        count += 1
+    group = waiting[:count]
+    del waiting[:count]
+    return group
+
+
+def continue_all(model, processor, group, max_new_tokens, suffix="", allowed=None):
+    pictures = [[shrink(a.item["image"]())] for a in group if a.item["image"] is not None]
+    return write(model, processor, [a.prompt + a.text + suffix for a in group], pictures or None,
+                 max_new_tokens, allowed)
+
+
+def commit(model, processor, answers, size, budget):
+    """Asks answers that ran out of room for a final answer, based on what they wrote so far."""
+    letters = [processor.tokenizer.encode(f" {l}", add_special_tokens=False)[-1] for l in "ABCDE"]
+    for choice in (True, False):
+        waiting = [a for a in answers if bool(a.item["choices"]) == choice]
+        while waiting:
+            group = take(waiting, size, budget)
+            # multiple choice: exactly one letter, and only one that is on offer
+            allowed = [letters[:len(a.item["choices"])] for a in group] if choice else None
+            try:
+                got = continue_all(model, processor, group, 1 if choice else 32, "\n\nAnswer:", allowed)
+            except RuntimeError as error:
+                if not out_of_memory(error) or len(group) == 1:
+                    raise
+                waiting += group
+                size = len(group) // 2
+                continue
+            for a, (text, tokens, _) in zip(group, got):
+                a.text += f"\n\nAnswer: {(text.strip().splitlines() or [''])[0].strip()}"
+                a.tokens += tokens
+
+
+def answer_all(model, processor, items, size, limit, save):
+    """Answers every question and calls save(answer, ran out of room?) as each one is finished.
+
+    Nobody waits for the slowest answer: every CHUNK tokens, finished ones leave and others join.
+    Returns the ids of any questions too big for the GPU.
+    """
+    waiting = [Answer(processor, i) for i in items]
+    budget, skipped = BATCH_TOKENS, []
+    while waiting:
+        group = take(waiting, size, budget)
+        start = time.time()
+        room = min(CHUNK, limit - max(a.tokens for a in group))
+        try:
+            results = continue_all(model, processor, group, room)
+        except RuntimeError as error:
+            if not out_of_memory(error):
+                raise
+            if len(group) == 1:
+                skipped.append(group[0].item["id"])
+            else:                                   # smaller groups from here on
+                waiting += group
+                budget = int(budget * 0.7)
+            continue
+        for a, (text, tokens, finished) in zip(group, results):
+            a.text += text
+            a.tokens += tokens
+            a.finished = finished
+        stuck = [a for a in group if not a.finished and a.tokens >= limit]
+        commit(model, processor, [a for a in stuck if "entry_point" not in a.item], size, budget)
+        for a in group:
+            a.seconds += (time.time() - start) / len(group)
+            if a.finished or a in stuck:
+                save(a, not a.finished)
+            else:
+                waiting.append(a)
+    return skipped
 
 
 def out_of_memory(error):
-    """WSL sometimes reports a full GPU as a plain RuntimeError."""
-    return "out of memory" in str(error).lower()
+    """Is this a full GPU? If so, frees what it can. WSL sometimes reports it as a RuntimeError."""
+    import torch
+    full = "out of memory" in str(error).lower()
+    if full:
+        torch.cuda.empty_cache()
+    return full
 
 
 # ---------------------------------------------------------------- running and reporting
@@ -436,18 +525,6 @@ def wilson(k, n, z=1.96):
     p, d = k / n, 1 + z * z / n
     mid, half = (p + z * z / (2 * n)) / d, z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
     return max(0.0, mid - half), min(1.0, mid + half)
-
-
-def batches(items, size):
-    """Groups questions of similar length, with fewer per group when they are long."""
-    group = []
-    for item in sorted(items, key=lambda i: len(i["prompt"])):
-        if group and (len(group) == size or len(item["prompt"]) * (len(group) + 1) > BATCH_CHARS):
-            yield group
-            group = []
-        group.append(item)
-    if group:
-        yield group
 
 
 def read_rows(path):
@@ -462,56 +539,40 @@ def read_rows(path):
 
 
 def run_bench(bench, items, model, processor, args, out_dir, sandboxed):
-    import torch
     path = out_dir / f"{bench}.jsonl"
     rows = read_rows(path)
     path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
     done = {r["id"] for r in rows}
     todo = [i for i in items if i["id"] not in done]
-    size = max(1, args.batch // 2) if bench == "visual" else args.batch
-    if done:
-        print(f"{bench}: {len(done & {i['id'] for i in items})} already done")
-    right = seen = skipped = tried = 0
-    start = time.time()
+    if len(todo) < len(items):
+        print(f"{bench}: {len(items) - len(todo)} already done")
+    if not todo:
+        return
+    start, count = time.time(), {"seen": 0, "right": 0}
+
     with path.open("a", encoding="utf-8") as f:
-        for group in batches(todo, size):
-            t0 = time.time()
-            answers = []
-            try:
-                answers = list(zip(group, generate(model, processor, group, args.max_new_tokens)))
-            except RuntimeError as error:
-                if not out_of_memory(error):
-                    raise
-                torch.cuda.empty_cache()
-                for one in group:
-                    try:
-                        answers += zip([one], generate(model, processor, [one], args.max_new_tokens))
-                    except RuntimeError as error:
-                        if not out_of_memory(error):
-                            raise
-                        torch.cuda.empty_cache()
-                        skipped += 1
-                        print(f"  out of memory on {one['id']}: skipped")
-            seconds = (time.time() - t0) / max(1, len(group))
-            for item, (text, tokens, cut) in answers:
-                if bench == "code":
-                    code = find_code(text, item["entry_point"])
-                    read = None if code is None else run_code(item, code, sandboxed)
-                    correct, readable = read == "pass", code is not None
-                else:
-                    read, correct, readable = grade_text(bench, item, text)
-                f.write(json.dumps(dict(id=item["id"], group=item["group"], gold=item["gold"], read=read,
-                                        correct=correct, readable=readable, cut_off=cut, tokens=tokens,
-                                        seconds=round(seconds, 2), output=text), ensure_ascii=False) + "\n")
-                seen += 1
-                right += correct
+        def save(a, cut):
+            item = a.item
+            if bench == "code":
+                code = find_code(a.text, item["entry_point"])
+                read = None if code is None else run_code(item, code, sandboxed)
+                correct, readable = read == "pass", code is not None
+            else:
+                read, correct, readable = grade_text(bench, item, a.text)
+            f.write(json.dumps(dict(id=item["id"], group=item["group"], gold=item["gold"], read=read,
+                                    correct=correct, readable=readable, cut_off=cut, tokens=a.tokens,
+                                    seconds=round(a.seconds, 2), output=a.text), ensure_ascii=False) + "\n")
             f.flush()
-            tried += len(group)
-            left = (time.time() - start) / tried * (len(todo) - tried)
-            print(f"  {bench}: {tried}/{len(todo)}   score so far {100 * right / max(1, seen):.0f}%"
-                  f"   about {left / 60:.0f} min left", flush=True)
+            count["seen"] += 1
+            count["right"] += correct
+            if count["seen"] % 10 == 0 or count["seen"] == len(todo):
+                print(f"  {bench}: {count['seen']}/{len(todo)}   score so far "
+                      f"{100 * count['right'] / count['seen']:.0f}%   "
+                      f"{(time.time() - start) / 60:.0f} min so far", flush=True)
+
+        skipped = answer_all(model, processor, todo, args.batch, args.max_new_tokens, save)
     if skipped:
-        print(f"{bench}: {skipped} question(s) didn't fit in memory. Rerun with a smaller --batch and a new --out.")
+        print(f"{bench}: {len(skipped)} question(s) didn't fit in memory: {', '.join(skipped[:10])}")
 
 
 def report(chosen, out_dir):
@@ -598,7 +659,7 @@ def main():
     p.add_argument("--n", type=int, default=50, help="questions per benchmark, 0 = all (default 50)")
     p.add_argument("--only", nargs="+", choices=BENCHES, default=list(BENCHES))
     p.add_argument("--batch", type=int, default=16,
-                   help="text questions answered at once (default 16); images use half as many")
+                   help="most questions answered at once (default 16)")
     p.add_argument("--max-new-tokens", type=int, default=1024, help="longest answer allowed")
     p.add_argument("--model", default=MODEL)
     p.add_argument("--seed", type=int, default=0, help="which questions a small --n picks")
@@ -624,9 +685,9 @@ def main():
     import torch
     import transformers
     check_settings(out_dir, dict(
-        model=args.model, revision=getattr(model.config, "_commit_hash", None), split=args.split,
+        model=args.model, revision=model_revision(args.model), split=args.split,
         seed=args.seed, batch=args.batch, max_new_tokens=args.max_new_tokens, thinking=False,
-        prompt_version=PROMPT_VERSION, max_pixels=MAX_PIXELS,
+        prompt_version=PROMPT_VERSION, max_pixels=MAX_PIXELS, batch_tokens=BATCH_TOKENS, chunk=CHUNK,
         transformers=transformers.__version__, torch=torch.__version__))
     try:
         for bench, items in chosen.items():
