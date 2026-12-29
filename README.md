@@ -19,7 +19,7 @@ Later: a bigger model, real GitHub bug fixing (SWE-bench), and small updates whi
 |---|---|---|---|
 | `legal` | LEXam, 4 options | about 1,655 | letter match |
 | `visual` | MathVista testmini | 1,000 | option or number match |
-| `code` | HumanEval+ | 164 | running the answer against tests |
+| `code` | HumanEval+ | 163 (one broken problem left out) | running the answer against tests |
 
 ## Setup (once)
 
@@ -68,7 +68,7 @@ One question in five is a practice (`dev`) question. Use those for trying settin
 
 - **score** with its **95% range**: a wide range means too few questions.
 - **unreadable**: no final answer could be found. Counts as wrong. Above 10%, the score partly measures formatting.
-- **cut off**: hit the length limit. If this is common, try `--max-new-tokens 2048 --out results/longer`.
+- **cut off**: hit the length limit. Law and visual answers are then asked for a final answer, so they still count.
 
 Every answer is in `results/original_dev/*.jsonl`. Read a few wrong ones by hand.
 
@@ -76,9 +76,9 @@ These scores won't match published ones, because the prompts and grading differ.
 
 ## If something goes wrong
 
-- **Out of memory:** close games and browsers, then add `--batch 1 --out results/batch1`.
+- **Out of memory, or suddenly very slow:** close games and browsers, then add `--batch 8 --out results/batch8`.
 - **"PyTorch can't see your GPU":** run `nvidia-smi` in Ubuntu. If that fails, update the Windows driver and run `wsl --shutdown` in PowerShell.
-- **Very slow, with a message about `flash-linear-attention`:** that message is normal, and results are still correct. `pip install flash-linear-attention` may speed it up, but that hasn't been tested here. Decide before step 3 and keep the same choice for every later run.
+- **Messages about `causal_conv1d` or `flash-linear-attention`:** these are normal. The script uses the built-in version on purpose, so every run is comparable.
 
 ## Tests
 
@@ -90,4 +90,4 @@ pip install pytest && pytest
 
 - Don't train on any of these questions. MathVista's licence also forbids it.
 - MathVista was built from 31 older datasets, so visual training data must be checked for overlap.
-- HumanEval+ has only 164 questions, so it can only show large differences. Add MBPP+ before the final comparison.
+- HumanEval+ has only 163 usable questions, so it can only show large differences. Add MBPP+ before the final comparison.

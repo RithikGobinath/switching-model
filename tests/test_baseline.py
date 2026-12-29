@@ -46,6 +46,9 @@ def test_wrong_number_of_choices_is_an_error():
     ("\\boxed{B}", True),
     ("Answer: <B>", True),
     ("Answer: C\nWait.\nAnswer: B", True),
+    ("B", True),
+    ("B\n", True),
+    ("Long reasoning that never ends\n\nAnswer: B", True),
     ("Answer: A", False),
     ("Answer: C) ii and iii", False),
     ("Answer: A and B", False),
@@ -70,6 +73,7 @@ def test_unreadable_answers_are_flagged(text, readable):
     (ANGLE, "Answer: D", False),
     (WHOLE, "Answer: 1,000 g", True),
     (WHOLE, "Answer: V = 1000 g", True),
+    (WHOLE, "1000\n", True),
     (WHOLE, "Answer: 100", False),
     (WHOLE, "Answer: many", False),
     (DECIMAL, "Answer: 1.21 J", True),
@@ -150,3 +154,21 @@ def test_a_larger_n_only_adds_questions():
     items = [dict(id=str(i), key=str(i)) for i in range(3000)]
     small = b.choose("legal", items, "dev", 50, 0)
     assert b.choose("legal", items, "dev", 200, 0)[:50] == small
+
+
+def test_batches_keep_every_question_and_shrink_for_long_ones():
+    items = [dict(id=i, prompt="x" * n) for i, n in enumerate([100] * 40 + [7500] * 7)]
+    groups = list(b.batches(items, 16))
+    assert sorted(i["id"] for g in groups for i in g) == list(range(47))
+    assert max(len(g) for g in groups) == 16
+    assert all(len(g) * max(len(i["prompt"]) for i in g) <= b.BATCH_CHARS for g in groups)
+
+
+def test_a_question_longer_than_the_limit_still_runs_alone():
+    items = [dict(id=i, prompt="x" * (b.BATCH_CHARS + 1)) for i in range(2)]
+    assert [len(g) for g in b.batches(items, 16)] == [1, 1]
+
+
+def test_both_kinds_of_memory_error_are_recognised():
+    assert b.out_of_memory(RuntimeError("CUDA driver error: out of memory"))
+    assert not b.out_of_memory(RuntimeError("shape mismatch"))

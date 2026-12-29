@@ -24,14 +24,21 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from importlib.util import find_spec
 from pathlib import Path
+
+# Transformers can download faster GPU code on its own, but it needs a C compiler and can change
+# answers slightly. Every run uses the built-in version, so scores stay comparable.
+os.environ["USE_HUB_KERNELS"] = "0"
 
 MODEL = "Qwen/Qwen3.5-2B"
 BENCHES = ("legal", "visual", "code")
-PROMPT_VERSION = 1            # raise this if you edit any prompt below
+PROMPT_VERSION = 2            # raise this if you edit any prompt below
 MAX_PIXELS = 1_000_000        # larger images are shrunk so they fit in 8 GB
+BATCH_CHARS = 42_000          # most prompt text answered at once; more overflows 8 GB
 CODE_SECONDS = 30             # time limit for one coding answer
+# HumanEval/32 can't be graded: its published test passes arguments in the wrong order, and even
+# with that corrected, the official solution fails on 7 of its 886 inputs.
+UNGRADABLE = {"HumanEval/32"}
 FINISH = "Think it through briefly, then finish with one line in this form:\nAnswer: "
 
 
@@ -104,6 +111,8 @@ def load_code():
     rows = load_dataset("evalplus/humanevalplus", split="test")
     items = []
     for r in rows:
+        if r["task_id"] in UNGRADABLE:
+            continue
         if "def check(" not in r["test"]:
             raise ValueError(f"{r['task_id']}: unexpected test format")
         prompt = ("Complete this Python function. Reply with the whole function, including any "
@@ -135,9 +144,12 @@ def final_answer(text):
         out = hits[-1]
     else:
         boxed = re.findall(r"\\boxed\{((?:[^{}]|\{[^{}]*\})*)\}", text)
-        if not boxed:
+        if boxed:
+            out = boxed[-1]
+        elif len(text.strip()) <= 40 and "\n" not in text.strip():
+            out = text.strip()                      # the whole reply is just the answer
+        else:
             return None
-        out = boxed[-1]
     inner = re.search(r"\\boxed\{((?:[^{}]|\{[^{}]*\})*)\}", out)
     if inner:
         out = inner.group(1)
@@ -292,25 +304,17 @@ def shrink(image):
     return image
 
 
-def generate(model, processor, items, max_new_tokens):
-    """Returns [(text, tokens written, cut off?)] in the order given."""
+def write(model, processor, texts, images, max_new_tokens):
+    """Continues each text. Returns [(what was written, tokens, hit the limit?)]."""
     import torch
-    chats = []
-    for i in items:
-        content = [{"type": "image", "image": shrink(i["image"]())}] if i["image"] is not None else []
-        chats.append([{"role": "user", "content": content + [{"type": "text", "text": i["prompt"]}]}])
     processor.tokenizer.padding_side = "left"
-    template = processor.chat_template or ""
-    extra = {"enable_thinking": False} if "enable_thinking" in str(template) else {}
-    inputs = processor.apply_chat_template(
-        chats, add_generation_prompt=True, tokenize=True, return_dict=True, return_tensors="pt",
-        processor_kwargs={"padding": True}, **extra).to(model.device)
+    inputs = processor(text=texts, images=images, padding=True, return_tensors="pt").to(model.device)
     eos = model.generation_config.eos_token_id
     eos = set(eos if isinstance(eos, (list, tuple)) else [eos])
-    pad = processor.tokenizer.pad_token_id
     with torch.inference_mode():
         out = model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False,
-                             temperature=None, top_p=None, top_k=None, pad_token_id=pad)
+                             temperature=None, top_p=None, top_k=None,
+                             pad_token_id=processor.tokenizer.pad_token_id)
     results = []
     for row in out[:, inputs["input_ids"].shape[1]:].tolist():
         stop = next((k for k, t in enumerate(row) if t in eos), None)
@@ -318,6 +322,39 @@ def generate(model, processor, items, max_new_tokens):
         results.append((processor.tokenizer.decode(kept, skip_special_tokens=True), len(kept),
                         stop is None))
     return results
+
+
+def generate(model, processor, items, max_new_tokens):
+    """Answers a group of questions. Returns [(text, tokens, hit the limit?)] in the order given.
+
+    If a law or visual answer runs out of room, the model is asked to commit to a final answer
+    from what it has written so far, so long reasoning isn't simply marked wrong.
+    """
+    extra = {"enable_thinking": False} if "enable_thinking" in str(processor.chat_template) else {}
+    texts, images = [], []
+    for i in items:
+        content = [{"type": "text", "text": i["prompt"]}]
+        if i["image"] is not None:
+            images.append([shrink(i["image"]())])
+            content.insert(0, {"type": "image"})
+        texts.append(processor.apply_chat_template([{"role": "user", "content": content}],
+                                                   add_generation_prompt=True, tokenize=False, **extra))
+    results = write(model, processor, texts, images or None, max_new_tokens)
+    unfinished = [k for k, r in enumerate(results) if r[2] and "entry_point" not in items[k]]
+    for at in range(0, len(unfinished), 4):
+        some = unfinished[at:at + 4]
+        finals = write(model, processor, [texts[k] + results[k][0] + "\n\nAnswer:" for k in some],
+                       [images[k] for k in some] if images else None, 24)
+        for k, (final, extra_tokens, _) in zip(some, finals):
+            text, tokens, _ = results[k]
+            results[k] = (f"{text}\n\nAnswer: {(final.strip().splitlines() or [''])[0]}",
+                          tokens + extra_tokens, True)
+    return results
+
+
+def out_of_memory(error):
+    """WSL sometimes reports a full GPU as a plain RuntimeError."""
+    return "out of memory" in str(error).lower()
 
 
 # ---------------------------------------------------------------- running and reporting
@@ -329,6 +366,18 @@ def wilson(k, n, z=1.96):
     p, d = k / n, 1 + z * z / n
     mid, half = (p + z * z / (2 * n)) / d, z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
     return max(0.0, mid - half), min(1.0, mid + half)
+
+
+def batches(items, size):
+    """Groups questions of similar length, with fewer per group when they are long."""
+    group = []
+    for item in sorted(items, key=lambda i: len(i["prompt"])):
+        if group and (len(group) == size or len(item["prompt"]) * (len(group) + 1) > BATCH_CHARS):
+            yield group
+            group = []
+        group.append(item)
+    if group:
+        yield group
 
 
 def read_rows(path):
@@ -349,25 +398,27 @@ def run_bench(bench, items, model, processor, args, out_dir, sandboxed):
     path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
     done = {r["id"] for r in rows}
     todo = [i for i in items if i["id"] not in done]
-    todo.sort(key=lambda i: len(i["prompt"]))       # similar lengths together wastes less memory
-    size = 1 if bench == "visual" else args.batch
+    size = max(1, args.batch // 2) if bench == "visual" else args.batch
     if done:
         print(f"{bench}: {len(done & {i['id'] for i in items})} already done")
-    right = seen = skipped = 0
+    right = seen = skipped = tried = 0
     start = time.time()
     with path.open("a", encoding="utf-8") as f:
-        for at in range(0, len(todo), size):
-            group = todo[at:at + size]
+        for group in batches(todo, size):
             t0 = time.time()
             answers = []
             try:
                 answers = list(zip(group, generate(model, processor, group, args.max_new_tokens)))
-            except torch.cuda.OutOfMemoryError:
+            except RuntimeError as error:
+                if not out_of_memory(error):
+                    raise
                 torch.cuda.empty_cache()
                 for one in group:
                     try:
                         answers += zip([one], generate(model, processor, [one], args.max_new_tokens))
-                    except torch.cuda.OutOfMemoryError:
+                    except RuntimeError as error:
+                        if not out_of_memory(error):
+                            raise
                         torch.cuda.empty_cache()
                         skipped += 1
                         print(f"  out of memory on {one['id']}: skipped")
@@ -385,11 +436,12 @@ def run_bench(bench, items, model, processor, args, out_dir, sandboxed):
                 seen += 1
                 right += correct
             f.flush()
-            left = (time.time() - start) / (at + len(group)) * (len(todo) - at - len(group))
-            print(f"  {bench}: {at + len(group)}/{len(todo)}   score so far {100 * right / max(1, seen):.0f}%"
+            tried += len(group)
+            left = (time.time() - start) / tried * (len(todo) - tried)
+            print(f"  {bench}: {tried}/{len(todo)}   score so far {100 * right / max(1, seen):.0f}%"
                   f"   about {left / 60:.0f} min left", flush=True)
     if skipped:
-        print(f"{bench}: {skipped} question(s) didn't fit in memory. Rerun with --batch 1 to retry them.")
+        print(f"{bench}: {skipped} question(s) didn't fit in memory. Rerun with a smaller --batch and a new --out.")
 
 
 def report(chosen, out_dir):
@@ -483,7 +535,8 @@ def main():
                    help="dev = practice questions (default); test = the ones that count")
     p.add_argument("--n", type=int, default=50, help="questions per benchmark, 0 = all (default 50)")
     p.add_argument("--only", nargs="+", choices=BENCHES, default=list(BENCHES))
-    p.add_argument("--batch", type=int, default=4, help="text questions answered at once (default 4)")
+    p.add_argument("--batch", type=int, default=16,
+                   help="text questions answered at once (default 16); images use half as many")
     p.add_argument("--max-new-tokens", type=int, default=1024, help="longest answer allowed")
     p.add_argument("--model", default=MODEL)
     p.add_argument("--seed", type=int, default=0, help="which questions a small --n picks")
@@ -512,7 +565,6 @@ def main():
         model=args.model, revision=getattr(model.config, "_commit_hash", None), split=args.split,
         seed=args.seed, batch=args.batch, max_new_tokens=args.max_new_tokens, thinking=False,
         prompt_version=PROMPT_VERSION, max_pixels=MAX_PIXELS,
-        fast_attention=find_spec("fla") is not None,
         transformers=transformers.__version__, torch=torch.__version__))
     try:
         for bench, items in chosen.items():
