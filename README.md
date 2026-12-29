@@ -62,6 +62,14 @@ python baseline.py --split test --n 0   # 3. the real baseline: every test quest
 
 Run them in order. Step 2 prints the time left, so use its pace to plan step 3. You can stop with Ctrl+C and rerun the same command to carry on.
 
+**Leaving step 3 to run overnight:** this version runs only while the laptop is plugged in, pauses if you unplug it, and keeps Windows awake until it finishes. Run it from Ubuntu and leave the window open:
+
+```bash
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w scripts/run_when_plugged_in.ps1)"
+```
+
+The policy setting applies to this one command only. Progress is in `results/logs/full.log`.
+
 One question in five is a practice (`dev`) question. Use those for trying settings. Leave the `test` questions for final comparisons.
 
 ## Reading the results
