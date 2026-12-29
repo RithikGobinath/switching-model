@@ -99,6 +99,13 @@ def load_visual():
     return items
 
 
+def repair_test(test):
+    """HumanEval/32's published test swaps its arguments, so no answer can pass it.
+    It should check that the returned x really is a zero of the polynomial."""
+    return test.replace("assert _poly(*candidate(*inp), inp) <=",
+                        "assert abs(_poly(*inp, candidate(*inp))) <=")
+
+
 def load_code():
     from datasets import load_dataset
     rows = load_dataset("evalplus/humanevalplus", split="test")
@@ -110,7 +117,7 @@ def load_code():
                   "imports, in one ```python code block.\n\n"
                   f"```python\n{r['prompt'].rstrip()}\n```")
         items.append(dict(id=r["task_id"], key=r["task_id"], prompt=prompt, image=None,
-                          group="all", gold=None, stub=r["prompt"], test=r["test"],
+                          group="all", gold=None, stub=r["prompt"], test=repair_test(r["test"]),
                           entry_point=r["entry_point"], solution=r["canonical_solution"]))
     return items
 

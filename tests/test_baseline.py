@@ -112,6 +112,17 @@ def test_code(body, result):
 
 
 @needs_sandbox
+@pytest.mark.parametrize("root, result", [("-xs[0] / xs[1]", "pass"), ("-xs[0] / xs[1] - 5", "fail")])
+def test_the_broken_published_test_is_repaired(root, result):
+    published = ("def _poly(xs, x):\n    return sum(c * x ** i for i, c in enumerate(xs))\n"
+                 "def check(candidate):\n    for inp in [[[-10, 2]], [[8, 4]]]:\n"
+                 "        assert _poly(*candidate(*inp), inp) <= 0.0001\n")
+    item = dict(stub='def find_zero(xs):\n    """Find x."""\n', entry_point="find_zero",
+                test=b.repair_test(published))
+    assert b.run_code(item, f"def find_zero(xs):\n    return {root}") == result
+
+
+@needs_sandbox
 def test_endless_code_is_stopped(monkeypatch):
     monkeypatch.setattr(b, "CODE_SECONDS", 2)
     assert grade_code("    while True: pass") == "timeout"
