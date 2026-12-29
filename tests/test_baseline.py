@@ -12,10 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import baseline as b  # noqa: E402
 
 LAW = dict(choices=["i", "i and ii", "ii and iii", "None of the statements"], gold="B")
-ANGLE = dict(choices=["135°", "140°", "145°", "150°"], gold="145°")
-WHOLE = dict(choices=None, answer_type="integer", gold="1000", precision=None)
-DECIMAL = dict(choices=None, answer_type="float", gold="1.2", precision=1.0)
-LIST = dict(choices=None, answer_type="list", gold="[1, 2.5]", precision=None)
+ANGLE = dict(choices=["135°", "140°", "145°", "150°", "155°"], gold="C")
+PICTURES = dict(choices=list("ABCDE"), gold="C")
 
 
 @pytest.mark.parametrize("raw", [
@@ -71,20 +69,43 @@ def test_unreadable_answers_are_flagged(text, readable):
     (ANGLE, "Answer: 145°", True),
     (ANGLE, "Answer: (C) 145°", True),
     (ANGLE, "Answer: D", False),
-    (WHOLE, "Answer: 1,000 g", True),
-    (WHOLE, "Answer: V = 1000 g", True),
-    (WHOLE, "1000\n", True),
-    (WHOLE, "Answer: 100", False),
-    (WHOLE, "Answer: many", False),
-    (DECIMAL, "Answer: 1.21 J", True),
-    (DECIMAL, "Answer: 6/5", True),
-    (DECIMAL, "Answer: $\\frac{6}{5}$", True),
-    (DECIMAL, "Answer: -1.2", False),
-    (LIST, "Answer: [1, 2.5]", True),
-    (LIST, "Answer: [1, 2]", False),
+    (PICTURES, "Answer: C", True),
+    (PICTURES, "Answer: (C)", True),
+    (PICTURES, "Answer: A", False),
 ])
-def test_visual(item, text, correct):
+def test_visual_choices(item, text, correct):
     assert b.grade_text("visual", item, text)[1] is correct
+
+
+@pytest.mark.parametrize("gold, answer, correct", [
+    ("60", "60", True), ("60", "60 cm", True), ("60", "60cm", True), ("60", "x = 60", True),
+    ("60", "60.0", True), ("60", "60°", True), ("60", "$60^{\\circ}$", True), ("60", "60 bricks in total", True),
+    ("60", "61", False), ("60", "60.01", False), ("60", "6", False), ("60", "many", False),
+    ("1200", "1,200", True), ("0.5", "1/2", True), ("0.5", "\\frac{1}{2}", True), ("-3", "3", False),
+    ("7/3", "\\frac{7}{3}", True), ("7/3", "2.333", True), ("7/3", "2.3", False),
+    ("$\\boxed{\\frac{16}{7}}$", "\\boxed{\\frac{16}{7}}", True), ("\\frac{360}7", "360/7", True),
+    ("4\\sqrt{2}", "4\\sqrt{2}", True), ("4\\sqrt{2}", "4√2", True), ("4\\sqrt{2}", "5.657", True),
+    ("4\\sqrt{2}", "4\\sqrt{3}", False), ("4\\sqrt{2}", "4", False),
+    ("$\\frac{3 \\sqrt{6}}{2}$", "\\dfrac{3\\sqrt{6}}{2}", True), ("$5+\\sqrt{19}$", "\\sqrt{19}+5", True),
+    ("25\\pi", "25π", True), ("25\\pi", "78.54", True), ("25\\pi", "25", False),
+    ("\\pi", "\\pi \\approx 3.14", True), ("96\\pi+120", "120 + 96\\pi \\text{ cm}^2", True),
+    ("\\frac{3}{4}\\pi{inches}", "3\\pi/4", True), ("8\\sqrt{3}{squareinches}", "8\\sqrt{3}", True),
+    ("$2(\\sqrt{2}-1)$", "2\\sqrt{2}-2", True), ("$\\frac{90}{23}^{\\circ}$", "90/23", True),
+    ("(3,-4)", "(3, -4)", True), ("(3,-4)", "(3, 4)", False), ("1:2", "1:2", True), ("C", "C", True),
+    ("$\\frac{3^{1008}-1}{3^{1009}}$", "1/3", False),
+])
+def test_open_answers(gold, answer, correct):
+    item = dict(choices=None, gold=gold)
+    assert b.grade_text("visual", item, f"Some working.\nAnswer: {answer}")[1] is correct
+
+
+def test_deeply_nested_boxes_are_read():
+    assert b.final_answer("So \\boxed{\\frac{\\sqrt{3}}{2}}.") == "\\frac{\\sqrt{3}}{2}"
+
+
+@pytest.mark.parametrize("text", ["__import__('os')", "9**9**9**9", "sqrt(-1)", "1/0", "x+1", ""])
+def test_only_plain_arithmetic_is_worked_out(text):
+    assert b.value_of(text) is None
 
 
 TASK = dict(
