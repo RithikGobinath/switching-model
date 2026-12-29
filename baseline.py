@@ -347,7 +347,7 @@ def generate(model, processor, items, max_new_tokens):
                        [images[k] for k in some] if images else None, 24)
         for k, (final, extra_tokens, _) in zip(some, finals):
             text, tokens, _ = results[k]
-            results[k] = (f"{text}\n\nAnswer:{final.splitlines()[0] if final.strip() else ''}",
+            results[k] = (f"{text}\n\nAnswer: {(final.strip().splitlines() or [''])[0]}",
                           tokens + extra_tokens, True)
     return results
 
