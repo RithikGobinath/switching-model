@@ -1,0 +1,23 @@
+{
+  "legal": {
+    "correct": 445, "answered": 1338, "expected": 1338,
+    "score": 0.3325859491778774, "low": 0.3078517200914936, "high": 0.3582787680376566,
+    "unreadable": 88, "cut_off": 460,
+    "groups": {"en": [209, 519], "de": [236, 819]},
+    "finished": [342, 878], "cut": [103, 460]
+  },
+  "visual": {
+    "correct": 276, "answered": 988, "expected": 988,
+    "score": 0.2793522267206478, "low": 0.25227009418426105, "high": 0.3081435847741534,
+    "unreadable": 143, "cut_off": 714,
+    "groups": {"open answer": [108, 477], "multiple choice": [168, 511]},
+    "finished": [152, 274], "cut": [124, 714]
+  },
+  "code": {
+    "correct": 69, "answered": 130, "expected": 130,
+    "score": 0.5307692307692308, "low": 0.4453328226886355, "high": 0.614439325881017,
+    "unreadable": 0, "cut_off": 2,
+    "groups": {"all": [69, 130]},
+    "finished": [69, 128], "cut": [0, 2]
+  }
+}

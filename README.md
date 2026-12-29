@@ -72,6 +72,8 @@ The policy setting applies to this one command only. Progress is in `results/log
 
 One question in five is a practice (`dev`) question. Use those for trying settings. Leave the `test` questions for final comparisons.
 
+Past scores, and what was wrong with them, are in [`baselines/`](baselines/README.md).
+
 ## Reading the results
 
 - **score** with its **95% range**: a wide range means too few questions.
