@@ -17,7 +17,7 @@
 </p>
 
 > [!NOTE]
-> **This is an experiment in progress.** The benchmark pipeline works and the original model has been measured once. No adapters have been trained yet, so nothing here shows that switching helps. [See the progress so far.](#progress)
+> **This is an experiment in progress.** The benchmark pipeline works, and the original model's baseline is nearly complete. No adapters have been trained yet, so nothing here shows that switching helps. [See the progress so far.](#progress)
 
 ## The idea
 
@@ -32,7 +32,7 @@ Switching only counts as a success if it beats two rivals on public benchmarks:
 
 | Step | Status |
 |---|---|
-| **1. Baseline:** score the original model | 🟡 First run done, being redone with fairer limits |
+| **1. Baseline:** score the original model | 🟡 Law and coding done, visual running |
 | **2. Specialists:** train one adapter per skill | ⚪ Next |
 | **3. Shared adapter:** train the fair rival | ⚪ Planned |
 | **4. Switching:** let the model choose, then compare all versions | ⚪ Planned |
@@ -55,17 +55,19 @@ To keep comparisons honest:
 - **Runs with different settings can't be mixed.** The exact model version and settings are saved with every run.
 - **Code written by the model runs in a sandbox** with no network and a read-only disk.
 
-## First results
+## Baseline results
 
-The first full run of the original model, on the 2,456 test questions:
+The original model, with no adapters, on the test questions:
 
-| Skill | Score | 95% range |
-|---|---|---|
-| Law | 33.3% | 30.8-35.8% |
-| Visual reasoning | 27.9% | 25.2-30.8% |
-| Coding | 53.1% | 44.5-61.4% |
+| Skill | Score | 95% range | Status |
+|---|---|---|---|
+| Law | 35.8% (479/1,338) | 33.3-38.4% | Final |
+| Coding | 53.1% (69/130) | 44.5-61.4% | Final |
+| Visual reasoning | 27.9% (276/988) | 25.2-30.8% | Being replaced |
 
-**The law and visual scores are being replaced.** The run's answer-length limit cut off 34% of law answers and 72% of visual ones, so a specialist could have "won" just by being brief. The corrected run doubles the limit and makes unfinished answers commit to a final choice. The full story is in [`baselines/`](baselines/README.md).
+Guessing would score about 25% on law.
+
+**These come from a corrected run.** The first one's answer-length limit cut off 34% of law answers and 72% of visual ones, so a specialist could have "won" just by being brief. The new run doubles the limit and makes unfinished answers commit to a final choice. Visual is still being rerun, so its score above is the old one. The full story is in [`baselines/`](baselines/README.md).
 
 ## What went wrong, and what changed
 
