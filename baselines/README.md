@@ -32,3 +32,26 @@ Guessing would score about 25% on law.
 A specialist could beat the law and visual scores just by learning to answer briefly and in the right format, without getting better at either skill. The coding score isn't affected by problems 1 and 2.
 
 Settings are in [`v1/run.json`](v1/run.json) and exact counts in [`v1/summary.json`](v1/summary.json).
+
+## Choosing the length limit
+
+One long run on 100 practice questions per skill (29 December 2026), then a check of what each shorter limit would have scored. Answers that ran out of room had to commit to a final answer.
+
+| Limit (tokens) | Law | Law cut off | Visual | Visual cut off |
+|---|---|---|---|---|
+| 512 | 37% | 69 | 29% | 84 |
+| 1,024 | 31% | 35 | 36% | 71 |
+| 1,536 | 35% | 26 | 41% | 64 |
+| **2,048** | **38%** | **22** | **38%** | **60** |
+| 3,072 | 38% | 17 | 41% | 56 |
+| 4,096 | 37% | 14 | 39% | 54 |
+
+**2,048 was chosen.** Scores have levelled off by then for both skills. With 100 questions, each score is only good to about 9 points either way, so the 3-point wiggles above it aren't evidence of anything.
+
+The plan was to take the shortest limit where going longer added 2 points or less on both skills. Read strictly, that gives 3,072, because visual goes 38, 41, 39. But visual already reached 41% at 1,536, so that dip looks like noise, and 3,072 would add over 2 hours to every run.
+
+**A third of these answers never finish.** At 4,096 tokens, 54 of 100 visual answers were still going, so more room isn't the fix. That's the original model's own weakness, not a fault in the test.
+
+Law barely moves with more reasoning: 37% at 512 tokens and 37% at 4,096.
+
+To repeat this, see [`scripts/compare_limits.py`](../scripts/compare_limits.py).

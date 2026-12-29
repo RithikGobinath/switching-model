@@ -177,17 +177,85 @@ def test_a_larger_n_only_adds_questions():
     assert b.choose("legal", items, "dev", 200, 0)[:50] == small
 
 
-def test_batches_keep_every_question_and_shrink_for_long_ones():
-    items = [dict(id=i, prompt="x" * n) for i, n in enumerate([100] * 40 + [7500] * 7)]
-    groups = list(b.batches(items, 16))
-    assert sorted(i["id"] for g in groups for i in g) == list(range(47))
-    assert max(len(g) for g in groups) == 16
-    assert all(len(g) * max(len(i["prompt"]) for i in g) <= b.BATCH_CHARS for g in groups)
+class FakeTokenizer:
+    def encode(self, text, add_special_tokens=False):
+        return [ord(c) for c in text]
+
+    def __call__(self, text):
+        return {"input_ids": text.split()}
 
 
-def test_a_question_longer_than_the_limit_still_runs_alone():
-    items = [dict(id=i, prompt="x" * (b.BATCH_CHARS + 1)) for i in range(2)]
-    assert [len(g) for g in b.batches(items, 16)] == [1, 1]
+class FakeProcessor:
+    chat_template = ""
+    tokenizer = FakeTokenizer()
+
+    def apply_chat_template(self, chat, **_):
+        return chat[0]["content"][-1]["text"]
+
+
+def run_fake(monkeypatch, needs, limit, size=16, full_above=10**9):
+    """Runs answer_all with a pretend model that needs a set number of tokens per question."""
+    seen = dict(calls=0, biggest=0)
+
+    def write(model, processor, texts, images, max_new_tokens, allowed=None):
+        seen["calls"] += 1
+        seen["biggest"] = max(seen["biggest"], len(texts))
+        if len(texts) > full_above:
+            raise RuntimeError("CUDA driver error: out of memory")
+        if allowed:
+            return [(chr(options[1]), 1, False) for options in allowed]
+        out = []
+        for text in texts:
+            if text.endswith("Answer:"):
+                out.append((" 42\nmore", 5, False))
+                continue
+            need = needs[int(text.split()[0])] - text.count("~")
+            n = min(need, max_new_tokens)
+            out.append(("~" * n + ("\nAnswer: A" if n == need else ""), n, n == need))
+        return out
+
+    monkeypatch.setattr(b, "write", write)
+    items = [dict(id=str(i), prompt=f"{i} q", image=None, choices=None if i % 3 == 0 else list("ABCD"))
+             for i in range(len(needs))]
+    saved = []
+    skipped = b.answer_all(None, FakeProcessor(), items, size, limit,
+                           lambda a, cut: saved.append((a.item["id"], a.text, a.tokens, cut)))
+    return saved, skipped, seen
+
+
+def test_every_question_is_answered_once_and_the_limit_holds(monkeypatch):
+    needs = [10, 600, 5000, 1500, 512, 1024, 2048, 2049] * 5
+    saved, skipped, seen = run_fake(monkeypatch, needs, limit=2048)
+    assert sorted(int(s[0]) for s in saved) == list(range(40)) and not skipped
+    assert seen["biggest"] <= 16
+    for uid, text, tokens, cut in saved:
+        need = needs[int(uid)]
+        assert cut == (need > 2048)
+        assert text.count("~") == min(need, 2048)
+        final = b.final_answer(text)
+        assert final == ("A" if not cut else "42" if int(uid) % 3 == 0 else "B")
+
+
+def test_a_full_gpu_means_smaller_groups_not_lost_questions(monkeypatch):
+    monkeypatch.setattr(b, "BATCH_TOKENS", 60)
+    saved, skipped, _ = run_fake(monkeypatch, [700, 100] * 6, limit=1024, full_above=5)
+    assert len(saved) == 12 and not skipped
+
+
+def test_groups_shrink_for_long_answers():
+    class A:
+        def __init__(self, length):
+            self.length = length
+    waiting = [A(n) for n in [100] * 40 + [3000] * 7]
+    groups = []
+    while waiting:
+        groups.append(b.take(waiting, 16, b.BATCH_TOKENS))
+    assert sum(len(g) for g in groups) == 47 and max(len(g) for g in groups) == 16
+    assert all(len(g) == 1 or len(g) * max(a.length for a in g) <= b.BATCH_TOKENS for g in groups)
+
+
+def test_prompts_have_no_placeholder_to_copy():
+    assert "<" not in b.FINISH + b.A_LETTER + b.A_VALUE
 
 
 def test_both_kinds_of_memory_error_are_recognised():
