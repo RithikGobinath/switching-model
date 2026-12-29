@@ -36,6 +36,7 @@ PROMPT_VERSION = 4            # raise this if you edit any prompt below
 VISUAL_QUESTIONS = 1250       # of MathVision's 3,040: enough for about +/-3 points, in reasonable time
 MAX_PIXELS = 1_000_000        # larger images are shrunk so they fit in 8 GB
 BATCH_TOKENS = 11_000         # most text held at once, across all answers; more overflows 8 GB
+GPU_SHARE = 0.88              # leave some for Windows: past this it spills into slow ordinary memory
 CHUNK = 512                   # answers pause this often, so finished ones make room for others
 CODE_SECONDS = 30             # time limit for one coding answer
 # HumanEval/32 can't be graded: its published test passes arguments in the wrong order, and even
@@ -366,6 +367,7 @@ def load_model(name):
     from transformers import AutoModelForMultimodalLM, AutoProcessor
     if not torch.cuda.is_available():
         sys.exit("PyTorch can't see your GPU. In WSL2, check that `nvidia-smi` works, then see README.md.")
+    torch.cuda.set_per_process_memory_fraction(GPU_SHARE)
     processor = AutoProcessor.from_pretrained(name)
     model = AutoModelForMultimodalLM.from_pretrained(name, dtype=torch.bfloat16, device_map={"": 0})
     model.eval()
