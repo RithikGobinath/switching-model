@@ -366,7 +366,7 @@ def load_model(name):
     import torch
     from transformers import AutoModelForMultimodalLM, AutoProcessor
     if not torch.cuda.is_available():
-        sys.exit("PyTorch can't see your GPU. In WSL2, check that `nvidia-smi` works, then see README.md.")
+        sys.exit("PyTorch can't see your GPU. In WSL2, check that `nvidia-smi` works, then see docs/running.md.")
     torch.cuda.set_per_process_memory_fraction(GPU_SHARE)
     processor = AutoProcessor.from_pretrained(name)
     model = AutoModelForMultimodalLM.from_pretrained(name, dtype=torch.bfloat16, device_map={"": 0})
@@ -471,14 +471,14 @@ def commit(model, processor, answers, size, budget):
                 a.tokens += tokens
 
 
-def answer_all(model, processor, items, size, limit, save):
+def answer_all(model, processor, items, size, limit, save, batch_tokens=None):
     """Answers every question and calls save(answer, ran out of room?) as each one is finished.
 
     Nobody waits for the slowest answer: every CHUNK tokens, finished ones leave and others join.
     Returns the ids of any questions too big for the GPU.
     """
     waiting = [Answer(processor, i) for i in items]
-    budget, skipped = BATCH_TOKENS, []
+    budget, skipped = batch_tokens or BATCH_TOKENS, []
     while waiting:
         group = take(waiting, size, budget)
         start = time.time()
@@ -572,7 +572,8 @@ def run_bench(bench, items, model, processor, args, out_dir, sandboxed):
                       f"{100 * count['right'] / count['seen']:.0f}%   "
                       f"{(time.time() - start) / 60:.0f} min so far", flush=True)
 
-        skipped = answer_all(model, processor, todo, args.batch, args.max_new_tokens, save)
+        skipped = answer_all(model, processor, todo, args.batch, args.max_new_tokens, save,
+                              args.batch_tokens)
     if skipped:
         print(f"{bench}: {len(skipped)} question(s) didn't fit in memory: {', '.join(skipped[:10])}")
 
@@ -662,6 +663,8 @@ def main():
     p.add_argument("--only", nargs="+", choices=BENCHES, default=list(BENCHES))
     p.add_argument("--batch", type=int, default=16,
                    help="most questions answered at once (default 16)")
+    p.add_argument("--batch-tokens", type=int, default=BATCH_TOKENS,
+                   help=f"most text held at once, across all answers (default {BATCH_TOKENS:,}, tuned for 8 GB)")
     p.add_argument("--max-new-tokens", type=int, default=2048,
                    help="longest answer allowed (default 2048, chosen in baselines/README.md)")
     p.add_argument("--model", default=MODEL)
@@ -690,7 +693,7 @@ def main():
     check_settings(out_dir, dict(
         model=args.model, revision=model_revision(args.model), split=args.split,
         seed=args.seed, batch=args.batch, max_new_tokens=args.max_new_tokens, thinking=False,
-        prompt_version=PROMPT_VERSION, max_pixels=MAX_PIXELS, batch_tokens=BATCH_TOKENS, chunk=CHUNK,
+        prompt_version=PROMPT_VERSION, max_pixels=MAX_PIXELS, batch_tokens=args.batch_tokens, chunk=CHUNK,
         transformers=transformers.__version__, torch=torch.__version__))
     try:
         for bench, items in chosen.items():
