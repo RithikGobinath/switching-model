@@ -76,9 +76,9 @@ These scores won't match published ones, because the prompts and grading differ.
 
 ## If something goes wrong
 
-- **Out of memory:** close games and browsers, then add `--batch 1 --out results/batch1`.
+- **Out of memory, or suddenly very slow:** close games and browsers, then add `--batch 8 --out results/batch8`.
 - **"PyTorch can't see your GPU":** run `nvidia-smi` in Ubuntu. If that fails, update the Windows driver and run `wsl --shutdown` in PowerShell.
-- **Very slow, with a message about `flash-linear-attention`:** that message is normal, and results are still correct. `pip install flash-linear-attention` may speed it up, but that hasn't been tested here. Decide before step 3 and keep the same choice for every later run.
+- **Messages about `causal_conv1d` or `flash-linear-attention`:** these are normal. The script uses the built-in version on purpose, so every run is comparable.
 
 ## Tests
 

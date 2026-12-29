@@ -24,13 +24,17 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from importlib.util import find_spec
 from pathlib import Path
+
+# Transformers can download faster GPU code on its own, but it needs a C compiler and can change
+# answers slightly. Every run uses the built-in version, so scores stay comparable.
+os.environ["USE_HUB_KERNELS"] = "0"
 
 MODEL = "Qwen/Qwen3.5-2B"
 BENCHES = ("legal", "visual", "code")
 PROMPT_VERSION = 1            # raise this if you edit any prompt below
 MAX_PIXELS = 1_000_000        # larger images are shrunk so they fit in 8 GB
+BATCH_CHARS = 42_000          # most prompt text answered at once; more overflows 8 GB
 CODE_SECONDS = 30             # time limit for one coding answer
 # HumanEval/32 can't be graded: its published test passes arguments in the wrong order, and even
 # with that corrected, the official solution fails on 7 of its 886 inputs.
@@ -325,6 +329,11 @@ def generate(model, processor, items, max_new_tokens):
     return results
 
 
+def out_of_memory(error):
+    """WSL sometimes reports a full GPU as a plain RuntimeError."""
+    return "out of memory" in str(error).lower()
+
+
 # ---------------------------------------------------------------- running and reporting
 
 def wilson(k, n, z=1.96):
@@ -334,6 +343,18 @@ def wilson(k, n, z=1.96):
     p, d = k / n, 1 + z * z / n
     mid, half = (p + z * z / (2 * n)) / d, z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
     return max(0.0, mid - half), min(1.0, mid + half)
+
+
+def batches(items, size):
+    """Groups questions of similar length, with fewer per group when they are long."""
+    group = []
+    for item in sorted(items, key=lambda i: len(i["prompt"])):
+        if group and (len(group) == size or len(item["prompt"]) * (len(group) + 1) > BATCH_CHARS):
+            yield group
+            group = []
+        group.append(item)
+    if group:
+        yield group
 
 
 def read_rows(path):
@@ -354,25 +375,27 @@ def run_bench(bench, items, model, processor, args, out_dir, sandboxed):
     path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
     done = {r["id"] for r in rows}
     todo = [i for i in items if i["id"] not in done]
-    todo.sort(key=lambda i: len(i["prompt"]))       # similar lengths together wastes less memory
-    size = 1 if bench == "visual" else args.batch
+    size = max(1, args.batch // 2) if bench == "visual" else args.batch
     if done:
         print(f"{bench}: {len(done & {i['id'] for i in items})} already done")
-    right = seen = skipped = 0
+    right = seen = skipped = tried = 0
     start = time.time()
     with path.open("a", encoding="utf-8") as f:
-        for at in range(0, len(todo), size):
-            group = todo[at:at + size]
+        for group in batches(todo, size):
             t0 = time.time()
             answers = []
             try:
                 answers = list(zip(group, generate(model, processor, group, args.max_new_tokens)))
-            except torch.cuda.OutOfMemoryError:
+            except RuntimeError as error:
+                if not out_of_memory(error):
+                    raise
                 torch.cuda.empty_cache()
                 for one in group:
                     try:
                         answers += zip([one], generate(model, processor, [one], args.max_new_tokens))
-                    except torch.cuda.OutOfMemoryError:
+                    except RuntimeError as error:
+                        if not out_of_memory(error):
+                            raise
                         torch.cuda.empty_cache()
                         skipped += 1
                         print(f"  out of memory on {one['id']}: skipped")
@@ -390,11 +413,12 @@ def run_bench(bench, items, model, processor, args, out_dir, sandboxed):
                 seen += 1
                 right += correct
             f.flush()
-            left = (time.time() - start) / (at + len(group)) * (len(todo) - at - len(group))
-            print(f"  {bench}: {at + len(group)}/{len(todo)}   score so far {100 * right / max(1, seen):.0f}%"
+            tried += len(group)
+            left = (time.time() - start) / tried * (len(todo) - tried)
+            print(f"  {bench}: {tried}/{len(todo)}   score so far {100 * right / max(1, seen):.0f}%"
                   f"   about {left / 60:.0f} min left", flush=True)
     if skipped:
-        print(f"{bench}: {skipped} question(s) didn't fit in memory. Rerun with --batch 1 to retry them.")
+        print(f"{bench}: {skipped} question(s) didn't fit in memory. Rerun with a smaller --batch and a new --out.")
 
 
 def report(chosen, out_dir):
@@ -488,7 +512,8 @@ def main():
                    help="dev = practice questions (default); test = the ones that count")
     p.add_argument("--n", type=int, default=50, help="questions per benchmark, 0 = all (default 50)")
     p.add_argument("--only", nargs="+", choices=BENCHES, default=list(BENCHES))
-    p.add_argument("--batch", type=int, default=4, help="text questions answered at once (default 4)")
+    p.add_argument("--batch", type=int, default=16,
+                   help="text questions answered at once (default 16); images use half as many")
     p.add_argument("--max-new-tokens", type=int, default=1024, help="longest answer allowed")
     p.add_argument("--model", default=MODEL)
     p.add_argument("--seed", type=int, default=0, help="which questions a small --n picks")
@@ -517,7 +542,6 @@ def main():
         model=args.model, revision=getattr(model.config, "_commit_hash", None), split=args.split,
         seed=args.seed, batch=args.batch, max_new_tokens=args.max_new_tokens, thinking=False,
         prompt_version=PROMPT_VERSION, max_pixels=MAX_PIXELS,
-        fast_attention=find_spec("fla") is not None,
         transformers=transformers.__version__, torch=torch.__version__))
     try:
         for bench, items in chosen.items():
