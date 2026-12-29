@@ -2,6 +2,35 @@
 
 Scores of the original Qwen3.5 2B, before any training. The model's full answers stay on the laptop.
 
+## v2 (29 December 2026): the corrected baseline
+
+**Law and coding are final. Visual is still running.** Same model and questions as v1, with a 2,048-token limit, no placeholder in the prompt, and a forced final answer for law and visual when the limit is reached.
+
+| Skill | Score | 95% range | Hit the length limit | Unreadable |
+|---|---|---|---|---|
+| Law (LEXam) | 35.8% (479/1338) | 33.3-38.4% | 304 (23%) | 6 (0.4%) |
+| Visual (MathVision) | running | | | |
+| Coding (HumanEval+) | 53.1% (69/130) | 44.5-61.4% | 0 | 0 |
+
+### Law compared with v1
+
+- **Up 2.5 points, from 33.3%.** 211 questions went from wrong to right and 177 from right to wrong. A gap that size could still be chance (p = 0.09), so it isn't evidence that the model does better this way.
+- **The change is where it should be.** On the 460 questions cut off in v1, the score rose from 22.4% to 30.0%. On the other 878 it barely moved: 39.0% before, 38.8% now.
+- **Unreadable answers fell from 88 to 6,** and no answer copied the placeholder. The 6 count as wrong, though at least 3 end in a clear choice that the grader doesn't accept.
+- **Cut-off answers still score lower:** 28.6% (87/304) against 37.9% (392/1034) for finished ones.
+
+Several things changed at once, so this doesn't show which one helped.
+
+### Coding compared with v1
+
+The same total, as expected, since only 2 answers had hit the old limit. 4 questions changed, 2 each way.
+
+### How it was run
+
+Law was paused after 727 questions and finished later the same day with the same settings. The shortest questions go first, so the two halves aren't comparable with each other.
+
+Settings are in [`v2/run.json`](v2/run.json) and exact counts in [`v2/summary.json`](v2/summary.json).
+
 ## v1 (29 December 2026): superseded, don't compare against it
 
 | Skill | Score | 95% range | Hit the length limit | Unreadable |
