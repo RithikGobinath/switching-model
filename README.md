@@ -6,7 +6,7 @@
   <a href="https://github.com/RithikGobinath/switching-model/actions/workflows/tests.yml"><img alt="Tests" src="https://github.com/RithikGobinath/switching-model/actions/workflows/tests.yml/badge.svg?branch=main"></a>
   <img alt="Python 3.12 or newer" src="https://img.shields.io/badge/python-3.12%2B-3776AB">
   <img alt="Status: in progress" src="https://img.shields.io/badge/status-in%20progress-9a6700">
-  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-1a7f37"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-1a7f37"></a>
 </p>
 
 <picture>
@@ -109,8 +109,8 @@ Models that adapt themselves are an active research area. This project's angle i
 - [Agentic test-time training](https://arxiv.org/abs/2607.03441) updates a LoRA adapter while an agent is working.
 - [Language Models Can Rewrite Their Own Weights](https://arxiv.org/abs/2611.21885) has a model edit its own weights without training.
 
-## Credits and licence
+## Credits and license
 
 A project by [Rithik Gobinath](https://github.com/RithikGobinath), built with [Claude Code](https://claude.com/claude-code), which wrote most of the code.
 
-The code is under the [MIT licence](LICENSE). The benchmarks and the model aren't included here, and keep their own licences.
+The code is under the [MIT license](LICENSE). The benchmarks and the model aren't included here, and keep their own licenses.

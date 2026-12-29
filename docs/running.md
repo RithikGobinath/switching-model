@@ -117,7 +117,7 @@ These scores won't match published ones, because the prompts and grading differ.
 ## Rules for training the specialists
 
 - Don't train on any of these questions. That includes the MathVision questions left out of the sample.
-- MathVision's questions come from maths contests, so check visual training data for copies of them.
+- MathVision's questions come from math contests, so check visual training data for copies of them.
 - HumanEval+ has only 163 usable questions, so it can only show large differences. Add MBPP+ before the final comparison.
 
 ## Tests
