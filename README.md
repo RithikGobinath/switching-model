@@ -9,10 +9,12 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-1a7f37"></a>
 </p>
 
+<p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/how-it-works-dark.svg">
   <img alt="A task goes to the base model, whose weights stay frozen. The model picks one of three adapters, for law, visual reasoning or coding, loads it and answers. When a new task arrives, it picks again." src="docs/images/how-it-works-light.svg">
 </picture>
+</p>
 
 > [!NOTE]
 > **This is an experiment in progress.** The benchmark pipeline works and the original model has been measured once. No adapters have been trained yet, so nothing here shows that switching helps. [See the progress so far.](#progress)
