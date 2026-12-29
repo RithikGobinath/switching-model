@@ -366,7 +366,7 @@ def load_model(name):
     import torch
     from transformers import AutoModelForMultimodalLM, AutoProcessor
     if not torch.cuda.is_available():
-        sys.exit("PyTorch can't see your GPU. In WSL2, check that `nvidia-smi` works, then see README.md.")
+        sys.exit("PyTorch can't see your GPU. In WSL2, check that `nvidia-smi` works, then see docs/running.md.")
     torch.cuda.set_per_process_memory_fraction(GPU_SHARE)
     processor = AutoProcessor.from_pretrained(name)
     model = AutoModelForMultimodalLM.from_pretrained(name, dtype=torch.bfloat16, device_map={"": 0})
