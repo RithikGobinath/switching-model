@@ -86,6 +86,7 @@ These scores won't match published ones, because the prompts and grading differ.
 
 ## If something goes wrong
 
+- **Using a bigger GPU:** `--batch` and `--batch-tokens` default to values tuned for 8 GB. On a 20 GB card, `--batch 48 --batch-tokens 33000` was about 40% faster (peak about 14 GB). Answers shift slightly with batch settings, so only compare scores from runs that used the same ones.
 - **Out of memory, or suddenly very slow:** close games and browsers, then add `--batch 8 --out results/batch8`.
 - **"PyTorch can't see your GPU":** run `nvidia-smi` in Ubuntu. If that fails, update the Windows driver and run `wsl --shutdown` in PowerShell.
 - **Messages about `causal_conv1d` or `flash-linear-attention`:** these are normal. The script uses the built-in version on purpose, so every run is comparable.
