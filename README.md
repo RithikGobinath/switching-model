@@ -78,7 +78,7 @@ Past scores, and what was wrong with them, are in [`baselines/`](baselines/READM
 
 - **score** with its **95% range**: a wide range means too few questions.
 - **unreadable**: no final answer could be found. Counts as wrong. Above 10%, the score partly measures formatting.
-- **cut off**: hit the length limit. Law and visual answers are then asked for a final answer, so they still count.
+- **cut off**: hit the 2,048-token limit. Law and visual answers must then commit to a final answer, so they still count. Expect this to be common on visual: the original model often never finishes.
 
 Every answer is in `results/original_dev/*.jsonl`. Read a few wrong ones by hand.
 

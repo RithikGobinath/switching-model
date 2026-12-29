@@ -662,7 +662,8 @@ def main():
     p.add_argument("--only", nargs="+", choices=BENCHES, default=list(BENCHES))
     p.add_argument("--batch", type=int, default=16,
                    help="most questions answered at once (default 16)")
-    p.add_argument("--max-new-tokens", type=int, default=1024, help="longest answer allowed")
+    p.add_argument("--max-new-tokens", type=int, default=2048,
+                   help="longest answer allowed (default 2048, chosen in baselines/README.md)")
     p.add_argument("--model", default=MODEL)
     p.add_argument("--seed", type=int, default=0, help="which questions a small --n picks")
     p.add_argument("--out", type=Path, help="results folder (default results/original_<split>)")
