@@ -166,9 +166,12 @@ def unbox(text):
 def final_answer(text):
     """The text after the last 'Answer:', without markdown or LaTeX wrapping."""
     text = text.split("</think>")[-1]
-    hits = re.findall(r"(?:answer|antwort)\W{0,4}[:：]\s*([^\n]+)", text, flags=re.I)
-    if hits:
-        out = hits[-1]
+    hit = None
+    for marker in re.finditer(r"(?:answer|antwort)\W{0,4}[:：]", text, flags=re.I):
+        # looked at one by one, so that a 'Final Answer:' heading can't swallow the 'Answer: E' below it
+        hit = re.match(r"\s*([^\n]+)", text[marker.end():]) or hit
+    if hit:
+        out = hit.group(1)
     elif unbox(text) is not None:
         out = unbox(text)
     elif len(text.strip()) <= 40 and "\n" not in text.strip():

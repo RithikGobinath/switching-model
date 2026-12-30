@@ -103,6 +103,41 @@ def test_deeply_nested_boxes_are_read():
     assert b.final_answer("So \\boxed{\\frac{\\sqrt{3}}{2}}.") == "\\frac{\\sqrt{3}}{2}"
 
 
+@pytest.mark.parametrize("text, read", [
+    ("So 50.\n\nFinal Answer:\n\nAnswer: E", "E"),
+    ("### Final Answer:\n\nAnswer: 24 + 4\u03c0", "24 + 4\u03c0"),
+    ("**Final Answer:**\n\n**Answer: E**", "E"),
+    ("Final Answer:\nE", "E"),
+    ("Final Answer: E", "E"),
+    ("The answer: maybe B.\nAnswer: C", "C"),
+    ("Antwort:\n\nAnswer: D", "D"),
+    ("Answer: B\nAnswer:", "B"),
+])
+def test_a_heading_above_the_answer_is_not_the_answer(text, read):
+    assert b.final_answer(text) == read
+
+
+def test_regrading_fixes_old_grades_and_keeps_a_copy(monkeypatch, tmp_path):
+    import json
+    from scripts import regrade
+    items = [dict(id=str(i), key=str(i), group="all", choices=["1", "2", "3", "4", "5"], gold="E")
+             for i in range(40)]
+    monkeypatch.setitem(b.LOADERS, "visual", lambda: items)
+    picked = b.choose("visual", items, "test", 0, 0)
+    old = [dict(id=i["id"], group="all", gold="E", read=None, correct=False, readable=False, cut_off=False,
+                tokens=5, seconds=1.0, output="Final Answer:\n\nAnswer: E") for i in picked]
+    (tmp_path / "run.json").write_text(json.dumps(dict(split="test", seed=0)))
+    path = tmp_path / "visual.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in old))
+
+    regrade.main(tmp_path)                              # only looks
+    assert b.read_rows(path) == old
+    regrade.main(tmp_path, save=True)
+    assert all(r["correct"] and r["readable"] and r["read"] == "E" for r in b.read_rows(path))
+    assert b.read_rows(tmp_path / "visual.before_regrade.jsonl") == old
+    assert json.loads((tmp_path / "summary.json").read_text())["visual"]["score"] == 1
+
+
 @pytest.mark.parametrize("text", ["__import__('os')", "9**9**9**9", "sqrt(-1)", "1/0", "x+1", ""])
 def test_only_plain_arithmetic_is_worked_out(text):
     assert b.value_of(text) is None

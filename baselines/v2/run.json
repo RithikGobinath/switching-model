@@ -1,6 +1,7 @@
 {
   "date": "2026-12-29",
   "code": "9f056ce",
+  "graded_with": "44b35fd",
   "model": "Qwen/Qwen3.5-2B",
   "revision": "15852e8c16360a2fea060d615a32b45270f8a8fc",
   "split": "test",

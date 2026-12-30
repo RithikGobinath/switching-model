@@ -4,12 +4,12 @@ Scores of the original Qwen3.5 2B, before any training. The model's full answers
 
 ## v2 (29 December 2026): the corrected baseline
 
-**Law and coding are final. Visual is still running.** Same model and questions as v1, with a 2,048-token limit, no placeholder in the prompt, and a forced final answer for law and visual when the limit is reached.
+**This is the bar the specialists have to beat.** Same model and questions as v1, with a 2,048-token limit, no placeholder in the prompt, and a forced final answer for law and visual when the limit is reached.
 
 | Skill | Score | 95% range | Hit the length limit | Unreadable |
 |---|---|---|---|---|
 | Law (LEXam) | 35.8% (479/1338) | 33.3-38.4% | 304 (23%) | 6 (0.4%) |
-| Visual (MathVision) | running | | | |
+| Visual (MathVision) | 36.3% (359/988) | 33.4-39.4% | 669 (68%) | 36 (4%) |
 | Coding (HumanEval+) | 53.1% (69/130) | 44.5-61.4% | 0 | 0 |
 
 ### Law compared with v1
@@ -21,13 +21,27 @@ Scores of the original Qwen3.5 2B, before any training. The model's full answers
 
 Several things changed at once, so this doesn't show which one helped.
 
+### Visual compared with v1
+
+- **Up 8.2 points, from 28.1%** with both runs graded the same way. 166 questions went from wrong to right and 85 from right to wrong, which is far more than chance would give (p < 0.001).
+- **Again, the change is where it should be.** On the 714 questions cut off in v1, the score rose from 17.4% to 28.4%. On the other 274 it barely moved: 56.2% before, 56.9% now.
+- **Two thirds of answers still never finish,** even with double the room. Those score 21.8% (146/669), against 66.8% (213/319) for finished ones. A specialist that learns to reach an answer could gain a lot here without reasoning any better, so report finished and cut-off answers separately when comparing.
+
+### A grading mistake, found and fixed
+
+Some right visual answers were first marked unreadable. The model wrote `Final Answer:` as a heading with `Answer: E` below it, and the grader took "Answer: E" as the answer itself.
+
+Fixing it turned 14 visual answers from wrong to right and none the other way, so the score went from 34.9% to 36.3%. Law and the first run's law score don't change. v1's visual score would be 28.1% instead of the 27.9% recorded below. The length-limit table further down was made with the old grader and wasn't redone. At 4,096 tokens, visual would be 40% instead of 39%.
+
+The fix was made after seeing these test answers, so it was kept to that one mistake. [`scripts/regrade.py`](../scripts/regrade.py) grades saved answers again without a GPU.
+
 ### Coding compared with v1
 
 The same total, as expected, since only 2 answers had hit the old limit. 4 questions changed, 2 each way.
 
 ### How it was run
 
-Law was paused after 727 questions and finished later the same day with the same settings. The shortest questions go first, so the two halves aren't comparable with each other.
+All three ran on the same laptop on the same day with the same settings. Law was paused after 727 questions and finished later. The shortest questions go first, so its two halves aren't comparable with each other.
 
 Settings are in [`v2/run.json`](v2/run.json) and exact counts in [`v2/summary.json`](v2/summary.json).
 
