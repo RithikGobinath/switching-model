@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Phase 1, step 1: score the ORIGINAL model on three public benchmarks.
+"""Scores the model on three public benchmarks, as it is or with a trained adapter.
 
     python baseline.py --selftest          check datasets and grading (no GPU needed)
     python baseline.py                     quick look: up to 50 practice questions each
     python baseline.py --split test --n 0  the full baseline, on every test question
+    python baseline.py --adapter adapters/law    the same, with an adapter
 
 Benchmarks: legal  = LEXam, 4-option multiple choice
             visual = MathVision, a fixed sample of 1,250 questions
@@ -365,7 +366,7 @@ def model_revision(name):
     return parts[parts.index("snapshots") + 1] if "snapshots" in parts else None
 
 
-def load_model(name):
+def load_model(name, adapter=None):
     import torch
     from transformers import AutoModelForMultimodalLM, AutoProcessor
     if not torch.cuda.is_available():
@@ -373,8 +374,11 @@ def load_model(name):
     torch.cuda.set_per_process_memory_fraction(GPU_SHARE)
     processor = AutoProcessor.from_pretrained(name)
     model = AutoModelForMultimodalLM.from_pretrained(name, dtype=torch.bfloat16, device_map={"": 0})
+    if adapter:                                     # folded into the weights, so it runs at full speed
+        from peft import PeftModel
+        model = PeftModel.from_pretrained(model, str(adapter)).merge_and_unload()
     model.eval()
-    print(f"Loaded {name} on {torch.cuda.get_device_name(0)}: "
+    print(f"Loaded {name}{f' with {adapter}' if adapter else ''} on {torch.cuda.get_device_name(0)}: "
           f"{torch.cuda.memory_allocated() / 1e9:.1f} GB used")
     return model, processor
 
@@ -611,6 +615,14 @@ def report(chosen, out_dir):
     print(f"Saved in {out_dir}/")
 
 
+def adapter_id(adapter):
+    """Name and contents of an adapter, so runs with different ones are never mixed."""
+    if adapter is None:
+        return None
+    digest = hashlib.sha256((adapter / "adapter_model.safetensors").read_bytes()).hexdigest()
+    return f"{adapter.name}:{digest[:16]}"
+
+
 def check_settings(out_dir, settings):
     """Refuses to mix answers made with different settings in one folder."""
     path = out_dir / "run.json"
@@ -671,8 +683,9 @@ def main():
     p.add_argument("--max-new-tokens", type=int, default=2048,
                    help="longest answer allowed (default 2048, chosen in baselines/README.md)")
     p.add_argument("--model", default=MODEL)
+    p.add_argument("--adapter", type=Path, help="folder of a trained adapter to score")
     p.add_argument("--seed", type=int, default=0, help="which questions a small --n picks")
-    p.add_argument("--out", type=Path, help="results folder (default results/original_<split>)")
+    p.add_argument("--out", type=Path, help="results folder (default results/<adapter or original>_<split>)")
     p.add_argument("--allow-unsandboxed-code", action="store_true",
                    help="run the model's code without bubblewrap (not recommended)")
     args = p.parse_args()
@@ -687,17 +700,17 @@ def main():
     if args.selftest:
         sys.exit(0 if selftest(args.only, sandboxed) else 1)
 
-    out_dir = args.out or Path("results") / f"original_{args.split}"
+    out_dir = args.out or Path("results") / f"{args.adapter.name if args.adapter else 'original'}_{args.split}"
     out_dir.mkdir(parents=True, exist_ok=True)
     chosen = {b: choose(b, LOADERS[b](), args.split, args.n, args.seed) for b in args.only}
-    model, processor = load_model(args.model)
+    model, processor = load_model(args.model, args.adapter)
     import torch
     import transformers
     check_settings(out_dir, dict(
         model=args.model, revision=model_revision(args.model), split=args.split,
         seed=args.seed, batch=args.batch, max_new_tokens=args.max_new_tokens, thinking=False,
         prompt_version=PROMPT_VERSION, max_pixels=MAX_PIXELS, batch_tokens=args.batch_tokens, chunk=CHUNK,
-        transformers=transformers.__version__, torch=torch.__version__))
+        transformers=transformers.__version__, torch=torch.__version__, adapter=adapter_id(args.adapter)))
     try:
         for bench, items in chosen.items():
             run_bench(bench, items, model, processor, args, out_dir, sandboxed)

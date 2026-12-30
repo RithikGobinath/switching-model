@@ -7,7 +7,6 @@
 - [Leaving it to run overnight](#leaving-it-to-run-overnight)
 - [Reading the results](#reading-the-results)
 - [If something goes wrong](#if-something-goes-wrong)
-- [Rules for training the specialists](#rules-for-training-the-specialists)
 
 ## Setup on Windows with WSL2, or Linux
 
@@ -114,12 +113,6 @@ These scores won't match published ones, because the prompts and grading differ.
 - **"Install the sandbox first":** install `bubblewrap`, or leave coding out with `--only legal visual`. Some Linux systems block it even when it's installed. Avoid `--allow-unsandboxed-code`, which runs the model's code with no protection.
 - **Messages about `causal_conv1d` or `flash-linear-attention`:** these are normal. The script uses the built-in version on purpose, so every run is comparable.
 
-## Rules for training the specialists
-
-- Don't train on any of these questions. That includes the MathVision questions left out of the sample.
-- MathVision's questions come from math contests, so check visual training data for copies of them.
-- HumanEval+ has only 163 usable questions, so it can only show large differences. Add MBPP+ before the final comparison.
-
 ## Tests
 
 ```bash
@@ -127,3 +120,5 @@ pip install pytest && pytest
 ```
 
 They need no GPU or downloads. The sandbox tests are skipped where `bubblewrap` isn't available.
+
+To train the specialists, see [training.md](training.md).

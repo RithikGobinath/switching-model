@@ -33,7 +33,7 @@ Switching only counts as a success if it beats two rivals on public benchmarks:
 | Step | Status |
 |---|---|
 | **1. Baseline:** score the original model | 🟢 Done |
-| **2. Specialists:** train one adapter per skill | ⚪ Next |
+| **2. Specialists:** train one adapter per skill | 🟡 Data and training scripts ready |
 | **3. Shared adapter:** train the fair rival | ⚪ Planned |
 | **4. Switching:** let the model choose, then compare all versions | ⚪ Planned |
 | **Later:** a bigger model, real GitHub bug fixing (SWE-bench), and small updates while it works | ⚪ Planned |
@@ -103,8 +103,9 @@ You can stop with Ctrl+C and run the same command to carry on. Setup from scratc
 | [`baseline.py`](baseline.py) | Loads the benchmarks, runs the model, grades the answers and reports scores |
 | [`baselines/`](baselines/README.md) | Past scores, their known problems, and how settings were chosen |
 | [`scripts/`](scripts) | Overnight runner, and tools for comparing answer-length limits and re-grading saved answers |
-| [`tests/`](tests/test_baseline.py) | Tests for grading, the sandbox, question selection and batching |
-| [`docs/`](docs/running.md) | Setup and running guide |
+| [`tests/`](tests/test_baseline.py) | Tests for grading, the sandbox, batching, training data and training |
+| [`training/`](docs/training.md) | Builds the training data and trains the adapters |
+| [`docs/`](docs/running.md) | Guides for [running](docs/running.md) and [training](docs/training.md) |
 
 ## Related work
 

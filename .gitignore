@@ -2,8 +2,9 @@ venv/
 __pycache__/
 .pytest_cache/
 
-# model outputs and trained adapters stay on the laptop
+# model outputs, training data and trained adapters stay on the laptop
 results/
+data/
 adapters/
 
 # never commit keys
