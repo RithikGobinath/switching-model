@@ -1,0 +1,84 @@
+{
+  "law": {
+    "examples": 2367,
+    "answer_tokens": 777086,
+    "sources": {
+      "lexam_open": 2367
+    },
+    "left_out": {
+      "same exam as a benchmark question": 191,
+      "too long": 189,
+      "shares wording with a benchmark": 56,
+      "answer too short to learn from": 35,
+      "repeated": 3
+    },
+    "datasets": {
+      "LEXam-Benchmark/LEXam": "31e57ae395f92ed7284a4c28d278c55da892b898"
+    },
+    "rules": {
+      "words": 10,
+      "near": 12,
+      "max_answer": 1500,
+      "max_prompt": 1200
+    }
+  },
+  "code": {
+    "examples": 3000,
+    "answer_tokens": 579066,
+    "sources": {
+      "opencodeinstruct": 3000
+    },
+    "left_out": {
+      "failed one of its own tests": 4809,
+      "not a function": 983,
+      "function named like a benchmark one": 320,
+      "shares wording with a benchmark": 160,
+      "repeated": 4,
+      "too long": 2
+    },
+    "datasets": {
+      "nvidia/OpenCodeInstruct": "8f3ba5bafe4d6e8db46082cf7ae6741bc370604d"
+    },
+    "rules": {
+      "words": 10,
+      "near": 12,
+      "max_answer": 1500,
+      "max_prompt": 1200
+    }
+  },
+  "visual": {
+    "examples": 3000,
+    "answer_tokens": 2045014,
+    "sources": {
+      "mmfinereason/MMR1": 2561,
+      "mmfinereason/WaltonColdStart": 144,
+      "mmfinereason/Euclid30K": 86,
+      "mmfinereason/ViRL39K": 86,
+      "mmfinereason/MMK12": 46,
+      "mmfinereason/FineVision-geo170k(qa)": 25,
+      "mmfinereason/FineVision-geometry3k(mathv360k)": 16,
+      "mmfinereason/WeMath2-Pro": 15,
+      "mmfinereason/WeMath2-Standard": 12,
+      "mmfinereason/mmopenr1-8k": 9
+    },
+    "left_out": {
+      "not maths": 2742,
+      "the solution and the answer key disagree": 2108,
+      "too long": 644,
+      "no single marked answer": 72,
+      "shares wording with a benchmark": 39,
+      "repeated": 22,
+      "picture matches a benchmark": 15,
+      "no picture, or an unsure answer": 6
+    },
+    "datasets": {
+      "OpenDataArena/MMFineReason-1.8M-Qwen3-VL-235B-Thinking": "7c93f724791d01246f5425e1182b14ec8d013847"
+    },
+    "rules": {
+      "words": 10,
+      "near": 12,
+      "max_answer": 1000,
+      "max_prompt": 1200
+    }
+  }
+}
