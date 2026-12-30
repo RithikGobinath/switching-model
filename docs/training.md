@@ -2,7 +2,16 @@
 
 Four adapters get trained: one specialist each for law, visual reasoning and coding, and one **shared** adapter, the fair rival. The original model's weights never change.
 
-**Status: the scripts are written and tested on a tiny stand-in model. No real adapter has been trained yet.**
+**Status: the data is built and a speed trial fits on an 8 GB laptop card. No real adapter has been trained yet.**
+
+| Adapter | Examples | Time to train | Most memory |
+|---|---|---|---|
+| Law | 2,319 | 0.6 h | 5.7 GB |
+| Visual | 2,952 | 1.0 h | 5.6 GB |
+| Coding | 2,952 | 0.5 h | 5.5 GB |
+| Shared | 8,223 | 2.1 h | 6.1 GB |
+
+Times are estimates from a trial on an RTX 5060 Laptop. 48 more examples per skill are held back to check that it's learning.
 
 ## Keeping the comparison fair
 
@@ -16,11 +25,14 @@ Four adapters get trained: one specialist each for law, visual reasoning and cod
 | Skill | Source | License | Why |
 |---|---|---|---|
 | Law | [LEXam](https://huggingface.co/datasets/LEXam-Benchmark/LEXam)'s open questions | CC BY 4.0 | Same kind of law as the benchmark, mostly Swiss, in German and English |
-| Law | [Bar Exam QA](https://huggingface.co/datasets/reglab/barexam_qa), 1,195 questions | CC BY-SA 4.0 | Multiple choice with reasons, but US law |
 | Visual | [MMFineReason](https://huggingface.co/datasets/OpenDataArena/MMFineReason-1.8M-Qwen3-VL-235B-Thinking), math sources only | Apache 2.0; its sources may have their own | Worked solutions to picture questions |
 | Coding | [OpenCodeInstruct](https://huggingface.co/datasets/nvidia/OpenCodeInstruct) | CC BY 4.0 | Python answers that passed all of their own tests |
 
-Up to 3,000 examples per skill. Answers are at most 1,500 tokens, well inside the benchmark's 2,048 limit.
+Up to 3,000 examples per skill. Answers are at most 1,500 tokens (1,000 for visual), well inside the benchmark's 2,048 limit.
+
+**Visual** uses only the clean write-up at the end of each solution, not the long thoughts before it, and only where the write-up agrees with the answer key.
+
+**Tried and dropped:** [Bar Exam QA](https://huggingface.co/datasets/reglab/barexam_qa), 1,195 US multiple-choice questions. Its supporting passages are quotes from court cases that don't explain the answer, so it would mostly have taught the model to quote cases and guess.
 
 ### Keeping test questions out
 
@@ -45,9 +57,9 @@ python training/train.py law             # 3. trains adapters/law
 python baseline.py --adapter adapters/law --only legal     # 4. scores it on practice questions
 ```
 
-Repeat for `visual`, `code` and `shared`, or run all four in a row with [`scripts/train_all.sh`](../scripts/train_all.sh). You can stop any of them with Ctrl+C and run the same command to carry on.
+Repeat for `visual`, `code` and `shared`, or do everything in one night with [`scripts/train_and_score.sh`](../scripts/train_and_score.sh). You can stop any of them with Ctrl+C and run the same command to carry on.
 
-`data/manifest.json` records how many examples were kept, where they came from, and why the rest were left out.
+`data/manifest.json` records how many examples were kept, where they came from, and why the rest were left out. The one for our data is in [`training/data_manifest.json`](../training/data_manifest.json).
 
 ## Reading the results
 

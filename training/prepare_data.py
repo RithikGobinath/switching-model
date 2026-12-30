@@ -7,16 +7,14 @@
 Writes data/<skill>.jsonl and data/manifest.json, which records where everything came from and
 why anything was left out. Nothing that overlaps a benchmark question is kept: see Benchmarks.
 
-    law     LEXam's open exam questions, from exams that share no multiple-choice question
-            with the benchmark, plus US bar exam questions (reglab/barexam_qa)
+    law     LEXam's open exam questions, except those from the same exam as a benchmark question
     visual  short worked solutions from MMFineReason
     code    OpenCodeInstruct answers that passed all of their own tests
 """
 import argparse
 import ast
-import csv
-import io
 import json
+import os
 import re
 import sys
 import unicodedata
@@ -29,15 +27,15 @@ import baseline as b  # noqa: E402
 SKILLS = ("law", "visual", "code")
 WORDS = 10                  # sharing this many words in a row with a benchmark question means out
 NEAR = 12                   # pictures differing in this many of 256 bits or fewer count as the same
-MAX_ANSWER = 1500           # tokens: well inside the benchmark's 2,048, so answers get finished
+# tokens: well inside the benchmark's 2,048. Shortest for visual, where the model rarely finishes
+MAX_ANSWER = dict(law=1500, visual=1000, code=1500)
 MAX_PROMPT = 1200
 SOURCES = dict(
-    law=("LEXam-Benchmark/LEXam", "reglab/barexam_qa"),
+    law=("LEXam-Benchmark/LEXam",),
     visual=("OpenDataArena/MMFineReason-1.8M-Qwen3-VL-235B-Thinking",),
     code=("nvidia/OpenCodeInstruct",))
 # the maths sources in MMFineReason; the rest is games, captions and general web questions
 MATHS = re.compile(r"mmr1|virl|mmk12|geo|euclid|openr1|open-r1|walton|we-?math", re.I)
-LETTERS = "ABCDE"
 
 
 # ---------------------------------------------------------------- overlap with the benchmarks
@@ -121,40 +119,28 @@ def example(source, prompt, target, **more):
 
 def lexam_open(bench):
     from datasets import load_dataset
-    for r in load_dataset("LEXam-Benchmark/LEXam", "open_question", split="test"):
-        if exam_of(r) in bench.exams:
-            yield None, "same exam as a benchmark question"
-        elif len(r["answer"].strip()) < 40:
-            yield None, "answer too short to learn from"
-        else:
-            yield example("lexam_open", f"Answer this law exam question.\n\n{r['question']}", r["answer"]), None
+    for split in ("test", "dev"):                   # neither is used by our benchmark
+        for r in load_dataset("LEXam-Benchmark/LEXam", "open_question", split=split):
+            answer = tidy(r["answer"])
+            if exam_of(r) in bench.exams:
+                yield None, "same exam as a benchmark question"
+            elif len(answer) < 40:
+                yield None, "answer too short to learn from"
+            else:
+                yield example("lexam_open", f"Answer this law exam question.\n\n{r['question']}", answer), None
 
 
-def bar_exam(bench):
-    from huggingface_hub import HfApi, hf_hub_download
-    name = "reglab/barexam_qa"
-    files = [f for f in HfApi().list_repo_files(name, repo_type="dataset")
-             if f.startswith("data/qa/") and f.endswith((".csv", ".tsv"))]
-    if not files:
-        raise ValueError(f"{name}: no question files found")
-    csv.field_size_limit(10 ** 9)
-    for f in files:
-        text = Path(hf_hub_download(name, f, repo_type="dataset")).read_text(encoding="utf-8")
-        for r in csv.DictReader(io.StringIO(text), delimiter="\t" if f.endswith(".tsv") else ","):
-            yield bar_example(r)
-
-
-def bar_example(r):
-    why = r.get("gold_passage") or r.get("gold_passge") or ""       # the data card spells it both ways
-    options = [r[f"choice_{x}"].strip() for x in "abcd"]
-    if r["answer"].strip().upper() not in tuple("ABCD") or not all(options) or len(why.strip()) < 40:
-        return None, "incomplete"
-    setup = r.get("prompt") or ""
-    setup = "" if setup.strip().lower() == "nan" else setup.strip() + "\n\n"
-    listing = "\n".join(f"{l}) {o}" for l, o in zip("ABCD", options))
-    prompt = ("Answer this law exam question. Exactly one option is correct.\n\n"
-              f"{setup}{r['question'].strip()}\n\n{listing}\n\n{b.FINISH}{b.A_LETTER}")
-    return example("barexam_qa", prompt, f"{why.strip()}\n\nAnswer: {r['answer'].strip().upper()}"), None
+def tidy(text):
+    """Removes what's left of the exam papers' layout: split words, wrapped lines, points awarded."""
+    text = re.sub(r"(\w)-[ \t]*\n[ \t]*(?!(?:und|oder|bzw|and|or)\b)([a-z\u00e4\u00f6\u00fc\u00df])", r"\1\2", text.replace("\r", ""))
+    # a number in brackets that ends a line is a score, unless it follows a number, as in 'Art. 5 (1)'
+    text = re.sub(r"(?<=[^\d\s])[ \t]*\((?:\d{1,2}(?:[.,]\d)?|\u00bd)[ \t]*(?:Punkte?|P\.?|points?|pts?\.?)?\)[ \t]*(?=\n|$)",
+                  "", text, flags=re.I)
+    # the same inside a line, just before a full stop: 'Bewilligung (1). Das Gesuch'
+    text = re.sub(r"(?<=[^\W\d]|\))[ \t]*\((?:\d{1,2}(?:[.,]\d)?|\u00bd)[ \t]*(?:Punkte?|P)?\)(?=[.;,](?:\s|$))", "", text)
+    # join a line to the next, unless it ends a sentence or the next one starts a new point
+    text = re.sub(r"(?<![\n.:;!?])[ \t]*\n(?![ \t]*(?:\n|[-\u2013\u2022*\u25aa\uf0b7]|\(?(?:\d{1,2}|[a-z]|[ivx]+)[.)]))", " ", text)
+    return re.sub(r"[ \t]{2,}", " ", re.sub(r"\n{3,}", "\n\n", text)).strip()
 
 
 def fine_reason(bench):
@@ -169,18 +155,37 @@ def visual_example(r):
         return None, "not maths"
     if r.get("image") is None or not r.get("is_consistent", True):
         return None, "no picture, or an unsure answer"
-    answer = str(r.get("answer") or r.get("original_answer") or "").strip()
-    answer = (b.unbox(answer) or answer).strip().strip("$").strip()
-    work = r["qwen3vl_235b_thinking_response"]
-    work = re.sub(r"</?(?:think|answer)>", "\n", work).strip()
-    if not answer or len(answer) > 40 or "\n" in answer:
-        return None, "no short final answer"
-    question = re.sub(r"\s*<image\d*>\s*", " ", r["question"]).strip()
+    # long, rambling thoughts come first, then a clean write-up. Only the write-up is worth copying
+    work = r["qwen3vl_235b_thinking_response"].split("</think>")[-1]
+    marked = re.findall(r"<answer>(.*?)</answer>", work, flags=re.S)
+    if len(marked) != 1:
+        return None, "no single marked answer"
+    question = re.sub(r"\s*<image\d*>\s*", " ", r["question"]).strip().removeprefix("/n").strip()
+    answer = agreed_answer(question, marked[0], str(r.get("answer") or ""))
+    if answer is None:
+        return None, "the solution and the answer key disagree"
+    work = re.sub(r"[^\n]*<answer>.*?</answer>[^\n]*", "", work, flags=re.S)
+    work = re.sub(r"(?:\s|---)+$", "", work).strip()
+    if len(work) < 80:
+        return None, "no working shown"
     kind = b.A_LETTER if re.fullmatch(r"[A-E]", answer) else b.A_VALUE
-    # cut a last line that already gives the answer, so it isn't said twice
-    work = re.sub(r"\n+\W*(?:final )?answer\W*[:：][^\n]*\s*$", "", work, flags=re.I).strip()
     return example(f"mmfinereason/{r['source']}", f"{question}\n\n{b.FINISH}{kind}",
                    f"{work}\n\nAnswer: {answer}", image=r["image"]), None
+
+
+def agreed_answer(question, given, key):
+    """The solution's answer in the form the benchmark asks for, or None if the key disagrees."""
+    given, key = (re.sub(r"^\$+|\$+$", "", (b.unbox(x) or x).strip()).strip() for x in (given, key))
+    options = dict(re.findall(r"(?:^|[\s(])([A-E])[).:]\s*(.+?)(?=\s*\(?[A-E][).:]\s|\n|$)", question))
+    letter, right = (re.fullmatch(r"\(?([A-E])\)?\.?", x) for x in (given, key))
+    if len(options) >= 2:
+        if not letter or letter.group(1) not in options:
+            return None
+        same = right.group(1) == letter.group(1) if right else b.same_answer(options[letter.group(1)], key)[0]
+        return letter.group(1) if same else None
+    if letter or right or not given or len(given) > 40 or "\n" in given:
+        return None
+    return given if b.same_answer(given, key)[0] else None
 
 
 def open_code(bench):
@@ -210,7 +215,7 @@ def code_example(r, taken=frozenset()):
     return example("opencodeinstruct", prompt, f"```python\n{code}\n```"), None
 
 
-READERS = dict(law=(lexam_open, bar_exam), visual=(fine_reason,), code=(open_code,))
+READERS = dict(law=(lexam_open,), visual=(fine_reason,), code=(open_code,))
 
 
 # ---------------------------------------------------------------- putting it together
@@ -218,7 +223,7 @@ READERS = dict(law=(lexam_open, bar_exam), visual=(fine_reason,), code=(open_cod
 def collect(skill, bench, count_tokens, want, folder):
     """Picks up to `want` examples. Returns them, and why the others were left out."""
     kept, left_out, seen = [], Counter(), set()
-    # the law sets are small, so read them whole and pick at random. The others are huge and
+    # the law set is small, so read it whole and pick at random. The others are huge and
     # already in no special order, so stop as soon as there are enough.
     whole = skill == "law"
     for reader in READERS[skill]:
@@ -231,7 +236,7 @@ def collect(skill, bench, count_tokens, want, folder):
                     why = "shares wording with a benchmark"
                 elif item.get("image") is not None and bench.has_picture(item["image"]):
                     why = "picture matches a benchmark"
-                elif count_tokens(item["prompt"]) > MAX_PROMPT or count_tokens(item["target"]) > MAX_ANSWER:
+                elif count_tokens(item["prompt"]) > MAX_PROMPT or count_tokens(item["target"]) > MAX_ANSWER[skill]:
                     why = "too long"
             if why:
                 left_out[why] += 1
@@ -276,7 +281,7 @@ def main():
             sources=dict(Counter(k["source"] for k in kept).most_common()),
             left_out=dict(left_out.most_common()),
             datasets={n: HfApi().dataset_info(n).sha for n in SOURCES[skill]},
-            rules=dict(words=WORDS, near=NEAR, max_answer=MAX_ANSWER, max_prompt=MAX_PROMPT))
+            rules=dict(words=WORDS, near=NEAR, max_answer=MAX_ANSWER[skill], max_prompt=MAX_PROMPT))
         path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
         print(f"\n{skill}: {len(kept)} examples, {manifest[skill]['answer_tokens']:,} answer tokens")
         for name, n in left_out.most_common():
@@ -287,3 +292,6 @@ def main():
 
 if __name__ == "__main__":
     main()
+    # stopping a large download early leaves its helpers waiting forever, so don't wait for them
+    sys.stdout.flush()
+    os._exit(0)
