@@ -135,6 +135,8 @@ def tidy(text):
     # a number in brackets that ends a line is a score, unless it follows a number, as in 'Art. 5 (1)'
     text = re.sub(r"(?<=[^\d\s])[ \t]*\((?:\d{1,2}(?:[.,]\d)?|\u00bd)[ \t]*(?:Punkte?|P\.?|points?|pts?\.?)?\)[ \t]*(?=\n|$)",
                   "", text, flags=re.I)
+    # the same inside a line, just before a full stop: 'Bewilligung (1). Das Gesuch'
+    text = re.sub(r"(?<=[^\W\d]|\))[ \t]*\((?:\d{1,2}(?:[.,]\d)?|\u00bd)[ \t]*(?:Punkte?|P)?\)(?=[.;,](?:\s|$))", "", text)
     # join a line to the next, unless it ends a sentence or the next one starts a new point
     text = re.sub(r"(?<![\n.:;!?])[ \t]*\n(?![ \t]*(?:\n|[-\u2013\u2022*\u25aa\uf0b7]|\(?(?:\d{1,2}|[a-z]|[ivx]+)[.)]))", " ", text)
     return re.sub(r"[ \t]{2,}", " ", re.sub(r"\n{3,}", "\n\n", text)).strip()

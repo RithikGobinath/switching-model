@@ -67,6 +67,8 @@ def test_copies_of_a_picture_are_found_and_others_are_not():
     ("Die Rechts- und\nHandlungsf\u00e4higkeit fehlt.", "Die Rechts- und Handlungsf\u00e4higkeit fehlt."),
     ("Die Rechts-\nund Handlungsf\u00e4higkeit.", "Die Rechts- und Handlungsf\u00e4higkeit."),
     ("Kein Vertrag. (1)\nEine Anfechtung (0.5)\n- Irrtum (2 Punkte)", "Kein Vertrag.\nEine Anfechtung\n- Irrtum"),
+    ("Es braucht eine Bewilligung (1). Das Gesuch (\u00a7 312 PBG) (1).", "Es braucht eine Bewilligung. Das Gesuch (\u00a7 312 PBG)."),
+    ("Nach Art. 5 (1), auch Abs. 2 (3).", "Nach Art. 5 (1), auch Abs. 2 (3)."),
     ("Siehe Art. 5 (1)\n\nund \u00a7 7 (2)", "Siehe Art. 5 (1)\n\nund \u00a7 7 (2)"),
     ("Pros:\n- quick\n- cheap\n1. First\na) then", "Pros:\n- quick\n- cheap\n1. First\na) then"),
 ])
