@@ -62,14 +62,16 @@ def test_copies_of_a_picture_are_found_and_others_are_not():
     assert bench.has_picture(Image.new("RGB", (50, 50), "white"))   # blank: can't tell, so leave it out
 
 
-def test_bar_exam_question_uses_the_benchmark_format():
-    row = dict(prompt="nan", question="Who wins?", choice_a="P", choice_b="D", choice_c="Both", choice_d="No one",
-               answer="b", gold_passge="The seller loses because the goods were never delivered at all.")
-    e, why = d.bar_example(row)
-    assert why is None and e["target"].endswith("\n\nAnswer: B")
-    assert e["prompt"].startswith("Answer this law exam question. Exactly one") and "nan" not in e["prompt"]
-    assert b.grade_text("legal", dict(choices=["P", "D", "Both", "No one"], gold="B"), e["target"])[1]
-    assert d.bar_example(dict(row, answer="E"))[1] and d.bar_example(dict(row, gold_passge=""))[1]
+@pytest.mark.parametrize("raw, clean", [
+    ("Der Heiligungs-\ndienst und der Leitungs- \ndienst.", "Der Heiligungsdienst und der Leitungsdienst."),
+    ("Die Rechts- und\nHandlungsf\u00e4higkeit fehlt.", "Die Rechts- und Handlungsf\u00e4higkeit fehlt."),
+    ("Die Rechts-\nund Handlungsf\u00e4higkeit.", "Die Rechts- und Handlungsf\u00e4higkeit."),
+    ("Kein Vertrag. (1)\nEine Anfechtung (0.5)\n- Irrtum (2 Punkte)", "Kein Vertrag.\nEine Anfechtung\n- Irrtum"),
+    ("Siehe Art. 5 (1)\n\nund \u00a7 7 (2)", "Siehe Art. 5 (1)\n\nund \u00a7 7 (2)"),
+    ("Pros:\n- quick\n- cheap\n1. First\na) then", "Pros:\n- quick\n- cheap\n1. First\na) then"),
+])
+def test_leftovers_from_exam_papers_are_removed(raw, clean):
+    assert d.tidy(raw) == clean
 
 
 def visual(**more):

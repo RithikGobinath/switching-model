@@ -7,15 +7,12 @@
 Writes data/<skill>.jsonl and data/manifest.json, which records where everything came from and
 why anything was left out. Nothing that overlaps a benchmark question is kept: see Benchmarks.
 
-    law     LEXam's open exam questions, from exams that share no multiple-choice question
-            with the benchmark, plus US bar exam questions (reglab/barexam_qa)
+    law     LEXam's open exam questions, except those from the same exam as a benchmark question
     visual  short worked solutions from MMFineReason
     code    OpenCodeInstruct answers that passed all of their own tests
 """
 import argparse
 import ast
-import csv
-import io
 import json
 import re
 import sys
@@ -32,12 +29,11 @@ NEAR = 12                   # pictures differing in this many of 256 bits or few
 MAX_ANSWER = 1500           # tokens: well inside the benchmark's 2,048, so answers get finished
 MAX_PROMPT = 1200
 SOURCES = dict(
-    law=("LEXam-Benchmark/LEXam", "reglab/barexam_qa"),
+    law=("LEXam-Benchmark/LEXam",),
     visual=("OpenDataArena/MMFineReason-1.8M-Qwen3-VL-235B-Thinking",),
     code=("nvidia/OpenCodeInstruct",))
 # the maths sources in MMFineReason; the rest is games, captions and general web questions
 MATHS = re.compile(r"mmr1|virl|mmk12|geo|euclid|openr1|open-r1|walton|we-?math", re.I)
-LETTERS = "ABCDE"
 
 
 # ---------------------------------------------------------------- overlap with the benchmarks
@@ -121,40 +117,26 @@ def example(source, prompt, target, **more):
 
 def lexam_open(bench):
     from datasets import load_dataset
-    for r in load_dataset("LEXam-Benchmark/LEXam", "open_question", split="test"):
-        if exam_of(r) in bench.exams:
-            yield None, "same exam as a benchmark question"
-        elif len(r["answer"].strip()) < 40:
-            yield None, "answer too short to learn from"
-        else:
-            yield example("lexam_open", f"Answer this law exam question.\n\n{r['question']}", r["answer"]), None
+    for split in ("test", "dev"):                   # neither is used by our benchmark
+        for r in load_dataset("LEXam-Benchmark/LEXam", "open_question", split=split):
+            answer = tidy(r["answer"])
+            if exam_of(r) in bench.exams:
+                yield None, "same exam as a benchmark question"
+            elif len(answer) < 40:
+                yield None, "answer too short to learn from"
+            else:
+                yield example("lexam_open", f"Answer this law exam question.\n\n{r['question']}", answer), None
 
 
-def bar_exam(bench):
-    from huggingface_hub import HfApi, hf_hub_download
-    name = "reglab/barexam_qa"
-    files = [f for f in HfApi().list_repo_files(name, repo_type="dataset")
-             if f.startswith("data/qa/") and f.endswith((".csv", ".tsv"))]
-    if not files:
-        raise ValueError(f"{name}: no question files found")
-    csv.field_size_limit(10 ** 9)
-    for f in files:
-        text = Path(hf_hub_download(name, f, repo_type="dataset")).read_text(encoding="utf-8")
-        for r in csv.DictReader(io.StringIO(text), delimiter="\t" if f.endswith(".tsv") else ","):
-            yield bar_example(r)
-
-
-def bar_example(r):
-    why = r.get("gold_passage") or r.get("gold_passge") or ""       # the data card spells it both ways
-    options = [r[f"choice_{x}"].strip() for x in "abcd"]
-    if r["answer"].strip().upper() not in tuple("ABCD") or not all(options) or len(why.strip()) < 40:
-        return None, "incomplete"
-    setup = r.get("prompt") or ""
-    setup = "" if setup.strip().lower() == "nan" else setup.strip() + "\n\n"
-    listing = "\n".join(f"{l}) {o}" for l, o in zip("ABCD", options))
-    prompt = ("Answer this law exam question. Exactly one option is correct.\n\n"
-              f"{setup}{r['question'].strip()}\n\n{listing}\n\n{b.FINISH}{b.A_LETTER}")
-    return example("barexam_qa", prompt, f"{why.strip()}\n\nAnswer: {r['answer'].strip().upper()}"), None
+def tidy(text):
+    """Removes what's left of the exam papers' layout: split words, wrapped lines, points awarded."""
+    text = re.sub(r"(\w)-[ \t]*\n[ \t]*(?!(?:und|oder|bzw|and|or)\b)([a-z\u00e4\u00f6\u00fc\u00df])", r"\1\2", text.replace("\r", ""))
+    # a number in brackets that ends a line is a score, unless it follows a number, as in 'Art. 5 (1)'
+    text = re.sub(r"(?<=[^\d\s])[ \t]*\((?:\d{1,2}(?:[.,]\d)?|\u00bd)[ \t]*(?:Punkte?|P\.?|points?|pts?\.?)?\)[ \t]*(?=\n|$)",
+                  "", text, flags=re.I)
+    # join a line to the next, unless it ends a sentence or the next one starts a new point
+    text = re.sub(r"(?<![\n.:;!?])[ \t]*\n(?![ \t]*(?:\n|[-\u2013\u2022*\u25aa\uf0b7]|\(?(?:\d{1,2}|[a-z]|[ivx]+)[.)]))", " ", text)
+    return re.sub(r"[ \t]{2,}", " ", re.sub(r"\n{3,}", "\n\n", text)).strip()
 
 
 def fine_reason(bench):
@@ -210,7 +192,7 @@ def code_example(r, taken=frozenset()):
     return example("opencodeinstruct", prompt, f"```python\n{code}\n```"), None
 
 
-READERS = dict(law=(lexam_open, bar_exam), visual=(fine_reason,), code=(open_code,))
+READERS = dict(law=(lexam_open,), visual=(fine_reason,), code=(open_code,))
 
 
 # ---------------------------------------------------------------- putting it together
@@ -218,7 +200,7 @@ READERS = dict(law=(lexam_open, bar_exam), visual=(fine_reason,), code=(open_cod
 def collect(skill, bench, count_tokens, want, folder):
     """Picks up to `want` examples. Returns them, and why the others were left out."""
     kept, left_out, seen = [], Counter(), set()
-    # the law sets are small, so read them whole and pick at random. The others are huge and
+    # the law set is small, so read it whole and pick at random. The others are huge and
     # already in no special order, so stop as soon as there are enough.
     whole = skill == "law"
     for reader in READERS[skill]:
