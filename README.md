@@ -17,7 +17,7 @@
 </p>
 
 > [!NOTE]
-> **This is an experiment in progress.** The benchmark pipeline works, and the original model's baseline is nearly complete. No adapters have been trained yet, so nothing here shows that switching helps. [See the progress so far.](#progress)
+> **This is an experiment in progress.** The benchmark pipeline works and the original model's baseline is done. No adapters have been trained yet, so nothing here shows that switching helps. [See the progress so far.](#progress)
 
 ## The idea
 
@@ -32,7 +32,7 @@ Switching only counts as a success if it beats two rivals on public benchmarks:
 
 | Step | Status |
 |---|---|
-| **1. Baseline:** score the original model | 🟡 Law and coding done, visual running |
+| **1. Baseline:** score the original model | 🟢 Done |
 | **2. Specialists:** train one adapter per skill | ⚪ Next |
 | **3. Shared adapter:** train the fair rival | ⚪ Planned |
 | **4. Switching:** let the model choose, then compare all versions | ⚪ Planned |
@@ -59,19 +59,22 @@ To keep comparisons honest:
 
 The original model, with no adapters, on the test questions:
 
-| Skill | Score | 95% range | Status |
-|---|---|---|---|
-| Law | 35.8% (479/1,338) | 33.3-38.4% | Final |
-| Coding | 53.1% (69/130) | 44.5-61.4% | Final |
-| Visual reasoning | 27.9% (276/988) | 25.2-30.8% | Being replaced |
+| Skill | Score | 95% range |
+|---|---|---|
+| Law | 35.8% (479/1,338) | 33.3-38.4% |
+| Visual reasoning | 36.3% (359/988) | 33.4-39.4% |
+| Coding | 53.1% (69/130) | 44.5-61.4% |
 
 Guessing would score about 25% on law.
 
-**These come from a corrected run.** The first one's answer-length limit cut off 34% of law answers and 72% of visual ones, so a specialist could have "won" just by being brief. The new run doubles the limit and makes unfinished answers commit to a final choice. Visual is still being rerun, so its score above is the old one. The full story is in [`baselines/`](baselines/README.md).
+**These are the scores to beat.** They come from a second, fairer run. The first one's answer-length limit cut off 34% of law answers and 72% of visual ones, so a specialist could have "won" just by being brief. The second doubled the limit and made unfinished answers commit to a final choice.
+
+**The model's biggest weakness on visual is finishing.** Two thirds of its answers still run out of room, and those score 22%, against 67% for the ones it finishes. The full story is in [`baselines/`](baselines/README.md).
 
 ## What went wrong, and what changed
 
 - **The model copied the prompt.** Told to finish with `Answer: <letter>`, it often wrote exactly that. The placeholder is gone.
+- **The grader missed some right answers.** A `Final Answer:` heading with the answer on the line below was marked unreadable. Fixing it added 14 right visual answers and changed nothing on law.
 - **One HumanEval+ problem can't be graded.** The published test for `HumanEval/32` passes its arguments in the wrong order. Even with that corrected, the official solution fails 7 of its 886 inputs, so it's left out.
 - **MathVista was too easy.** The original model scored 80% on 50 practice questions, which left little room to improve. MathVision replaced it.
 - **Answering one group at a time was slow.** Now finished answers leave every 512 tokens and new ones take their place.
@@ -99,7 +102,7 @@ You can stop with Ctrl+C and run the same command to carry on. Setup from scratc
 |---|---|
 | [`baseline.py`](baseline.py) | Loads the benchmarks, runs the model, grades the answers and reports scores |
 | [`baselines/`](baselines/README.md) | Past scores, their known problems, and how settings were chosen |
-| [`scripts/`](scripts) | Overnight runner, and a tool for comparing answer-length limits |
+| [`scripts/`](scripts) | Overnight runner, and tools for comparing answer-length limits and re-grading saved answers |
 | [`tests/`](tests/test_baseline.py) | Tests for grading, the sandbox, question selection and batching |
 | [`docs/`](docs/running.md) | Setup and running guide |
 

@@ -6,6 +6,13 @@
     "groups": {"en": [234, 519], "de": [245, 819]},
     "finished": [392, 1034], "cut": [87, 304]
   },
+  "visual": {
+    "correct": 359, "answered": 988, "expected": 988,
+    "score": 0.3633603238866397, "low": 0.33395185986514964, "high": 0.39382725325129975,
+    "unreadable": 36, "cut_off": 669,
+    "groups": {"open answer": [148, 477], "multiple choice": [211, 511]},
+    "finished": [213, 319], "cut": [146, 669]
+  },
   "code": {
     "correct": 69, "answered": 130, "expected": 130,
     "score": 0.5307692307692308, "low": 0.4453328226886355, "high": 0.614439325881017,
