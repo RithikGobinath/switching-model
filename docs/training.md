@@ -19,7 +19,9 @@ Four adapters get trained: one specialist each for law, visual reasoning and cod
 | Visual | [MMFineReason](https://huggingface.co/datasets/OpenDataArena/MMFineReason-1.8M-Qwen3-VL-235B-Thinking), math sources only | Apache 2.0; its sources may have their own | Worked solutions to picture questions |
 | Coding | [OpenCodeInstruct](https://huggingface.co/datasets/nvidia/OpenCodeInstruct) | CC BY 4.0 | Python answers that passed all of their own tests |
 
-Up to 3,000 examples per skill. Answers are at most 1,500 tokens, well inside the benchmark's 2,048 limit.
+Up to 3,000 examples per skill. Answers are at most 1,500 tokens (1,000 for visual), well inside the benchmark's 2,048 limit.
+
+**Visual** uses only the clean write-up at the end of each solution, not the long thoughts before it, and only where the write-up agrees with the answer key.
 
 **Tried and dropped:** [Bar Exam QA](https://huggingface.co/datasets/reglab/barexam_qa), 1,195 US multiple-choice questions. Its supporting passages are quotes from court cases that don't explain the answer, so it would mostly have taught the model to quote cases and guess.
 

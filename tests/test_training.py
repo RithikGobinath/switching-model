@@ -74,19 +74,35 @@ def test_leftovers_from_exam_papers_are_removed(raw, clean):
     assert d.tidy(raw) == clean
 
 
-def visual(**more):
-    return dict(dict(source="MMK12", question="<image>Find x.", image=drawing(), answer="\\boxed{12}",
-                     is_consistent=True, qwen3vl_235b_thinking_response="<think>\nHalf of 24.\n</think>\n\nAnswer: 12"),
-                **more)
+WORK = "### Setup\nThe whole is 24 and the picture shows it cut into two equal parts, so each part is half of 24."
 
 
-def test_visual_example():
-    e, _ = d.visual_example(visual())
-    assert e["target"] == "Half of 24.\n\nAnswer: 12" and "<" not in e["prompt"]
-    assert e["prompt"].endswith(b.A_VALUE)
-    assert d.visual_example(visual(answer="C"))[0]["prompt"].endswith(b.A_LETTER)
-    for bad in (dict(source="GameQA-140K"), dict(image=None), dict(is_consistent=False), dict(answer="x" * 99)):
+def visual(marked="12", **more):
+    return dict(dict(source="MMK12", question="<image>Find x.", image=drawing(), answer="\\boxed{12}", is_consistent=True,
+                     qwen3vl_235b_thinking_response=f"<think>\nOkay, hmm.\n</think>\n\n{WORK}\n\n---\n\n"
+                                                    f"Therefore, the final answer is <answer>{marked}</answer>."), **more)
+
+
+def test_visual_example_keeps_only_the_write_up():
+    e, why = d.visual_example(visual())
+    assert why is None and e["target"] == f"{WORK}\n\nAnswer: 12"
+    assert e["prompt"] == f"Find x.\n\n{b.FINISH}{b.A_VALUE}"
+    for bad in (dict(source="GameQA-140K"), dict(image=None), dict(is_consistent=False), dict(answer="13"),
+                dict(qwen3vl_235b_thinking_response="<think>x</think>12")):
         assert d.visual_example(visual(**bad))[0] is None
+
+
+@pytest.mark.parametrize("marked, key, answer", [
+    ("C", "C", "C"), ("(C)", "24", "C"), ("C", "24 yuan", "C"), ("C", "30", None), ("C", "B", None),
+    ("24", "24", None),                             # a value, though the question has options
+    ("E", "E", None),                               # not one of the options
+])
+def test_the_answer_has_to_match_the_key_when_there_are_options(marked, key, answer):
+    q = "<image>What was the price? Options:\n(A) 20 yuan\n(B) 30 yuan\n(C) 24 yuan"
+    e, _ = d.visual_example(visual(marked, question=q, answer=key))
+    assert (e and e["target"][-1]) == answer
+    if e:
+        assert e["prompt"].endswith(b.A_LETTER)
 
 
 @pytest.mark.parametrize("change, kept", [
