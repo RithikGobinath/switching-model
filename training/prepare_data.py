@@ -14,6 +14,7 @@ why anything was left out. Nothing that overlaps a benchmark question is kept: s
 import argparse
 import ast
 import json
+import os
 import re
 import sys
 import unicodedata
@@ -291,3 +292,6 @@ def main():
 
 if __name__ == "__main__":
     main()
+    # stopping a large download early leaves its helpers waiting forever, so don't wait for them
+    sys.stdout.flush()
+    os._exit(0)
