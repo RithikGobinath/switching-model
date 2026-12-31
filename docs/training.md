@@ -2,7 +2,7 @@
 
 Four adapters get trained: one specialist each for law, visual reasoning and coding, and one **shared** adapter, the fair rival. The original model's weights never change.
 
-**Status: the data is built and a speed trial fits on an 8 GB laptop card. No real adapter has been trained yet.**
+**Status: the first training made law and visual worse. [What happened, and what changes next.](../experiments/1-first-training/README.md)**
 
 | Adapter | Examples | Time to train | Most memory |
 |---|---|---|---|
@@ -63,7 +63,7 @@ Repeat for `visual`, `code` and `shared`, or do everything in one night with [`s
 
 ## Reading the results
 
-- **Held-back loss** is printed before and after training, on examples the adapter never saw. If it doesn't fall, the adapter learned nothing useful.
+- **Held-back loss** is printed before and after training, on examples the adapter never saw. If it doesn't fall, the adapter learned nothing useful. If it does fall, the adapter copies its training answers better, which doesn't mean it scores better.
 - **A higher score isn't enough on its own.** The original model leaves two thirds of visual answers unfinished, so an adapter can gain just by being brief. Compare finished and cut-off answers separately.
 - **HumanEval+ has only 163 usable questions,** so it can only show large differences on its own. MBPP+ adds 377 more, and [`scripts/compare.py`](../scripts/compare.py) counts the two together.
 - **Compare question by question.** `scripts/compare.py` counts how many answers each version gained and lost, and how often chance alone would give a gap that big.
