@@ -129,6 +129,8 @@ touch results/logs/STOP
    python scripts/compare.py results/practice
    ```
 
+The check took 10 minutes and cost $0.24 on December 31, 2026. From its speeds, step 4 should take about 2.5 hours and cost about $8 on A10 GPUs.
+
 If something stops, run the same command again: finished parts are skipped. `modal billing summary` shows what it has cost.
 
 ## Reading the results
