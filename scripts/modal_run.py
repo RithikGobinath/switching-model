@@ -1,0 +1,136 @@
+"""Trains and scores on rented GPUs at modal.com, several at once. Setup is in docs/running.md.
+
+    modal run scripts/modal_run.py::check                 a few cents: sandbox, speed and memory
+    modal run --detach scripts/modal_run.py::practice     trains all four adapters, then scores the
+                                                          original and every adapter on practice questions
+
+With --detach it carries on after you close the laptop. Everything is kept in a Modal volume called
+switching-model, and finished parts are skipped, so after a problem you can run the same command again.
+
+Every job has a time limit. Even if all of them ran to the limit, `practice` would cost under $30 at
+Modal's December 2026 prices. Set a workspace budget in Modal as well, under Usage & Billing.
+"""
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import modal
+
+GPU = os.environ.get("SWITCHING_GPU", "A10")        # A10: 24 GB, the cheapest per question so far
+BATCH = ("--batch", "48", "--batch-tokens", "33000")    # suits 20 GB or more, see docs/running.md
+SKILLS = ("law", "visual", "code", "shared")
+BENCHES = ("legal", "visual", "code", "mbpp")
+HOUR = 3600
+STORE, REPO = Path("/store"), Path("/repo")
+HERE = Path(__file__).resolve().parents[1]
+
+app = modal.App("switching-model")
+volume = modal.Volume.from_name("switching-model", create_if_missing=True, version=2)
+image = modal.Image.debian_slim(python_version="3.12").apt_install("bubblewrap")
+if modal.is_local():                                 # the files are already there on Modal's side
+    image = (image.pip_install_from_requirements(str(HERE / "requirements.txt"))
+             .env({"HF_HOME": f"{STORE}/hf", "PYTHONUNBUFFERED": "1", "HF_HUB_DISABLE_PROGRESS_BARS": "1"})
+             .add_local_file(HERE / "baseline.py", f"{REPO}/baseline.py")
+             .add_local_file(HERE / "baselines/v2/run.json", f"{REPO}/baselines/v2/run.json")
+             .add_local_dir(HERE / "training", f"{REPO}/training", ignore=["__pycache__"]))
+
+# The GPU jobs run code the model wrote. bubblewrap shuts it in, and the whole job is offline as well.
+gpu_job = dict(image=image, gpu=GPU, cpu=2.0, memory=16384, volumes={str(STORE): volume}, block_network=True)
+
+
+def run(name, *command):
+    """Runs one of our scripts, showing its output and keeping a copy in the volume."""
+    volume.reload()
+    log = STORE / "logs" / f"{name}.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, HF_HUB_OFFLINE="1", HF_DATASETS_OFFLINE="1")
+    with log.open("a", encoding="utf-8") as f:
+        f.write(f"== {' '.join(command)}\n")
+        with subprocess.Popen(["python", *command], cwd=STORE, env=env, text=True, errors="replace",
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as p:
+            for line in p.stdout:
+                print(f"[{name}] {line}", end="", flush=True)
+                f.write(line)
+    volume.commit()
+    if p.returncode:
+        raise RuntimeError(f"{name} stopped with an error. See logs/{name}.log in the volume.")
+
+
+@app.function(image=image, cpu=2.0, memory=8192, timeout=HOUR, volumes={str(STORE): volume})
+def prepare():
+    """Downloads the model and the benchmarks once, so that the GPU jobs can run offline."""
+    import sys
+    sys.path.insert(0, str(REPO))
+    import baseline
+    from huggingface_hub import snapshot_download
+    volume.reload()
+    missing = [f"data/{s}.jsonl" for s in ("law", "visual", "code") if not (STORE / f"data/{s}.jsonl").exists()]
+    if missing:
+        raise SystemExit(f"Missing: {', '.join(missing)}. Run: modal volume put switching-model data data")
+    known = json.loads((REPO / "baselines/v2/run.json").read_text())["revision"]
+    snapshot_download(baseline.MODEL)
+    found = baseline.model_revision(baseline.MODEL)
+    if found != known:
+        raise SystemExit(f"The model has changed since the baseline: {found} instead of {known}")
+    for bench in BENCHES:
+        print(f"{bench}: {len(baseline.LOADERS[bench]())} questions", flush=True)
+    volume.commit()
+
+
+@app.function(timeout=3 * HOUR, max_containers=4, **gpu_job)
+def train(skill):
+    run(f"train-{skill}", f"{REPO}/training/train.py", skill)
+    record = json.loads((STORE / "adapters" / skill / "train.json").read_text())
+    if "after" not in record["held_back"]:
+        raise RuntimeError(f"{skill} was stopped before it finished. Run the same command to carry on.")
+    return skill, record["seconds"], record["held_back"]
+
+
+@app.function(timeout=2 * HOUR, max_containers=5, **gpu_job)
+def score(version):
+    adapter = () if version == "original" else ("--adapter", f"adapters/{version}")
+    run(f"score-{version}", f"{REPO}/baseline.py", "--split", "dev", "--n", "0", "--only", *BENCHES, *BATCH,
+        *adapter, "--out", f"results/practice/{version}")
+    return version, json.loads((STORE / "results/practice" / version / "summary.json").read_text())
+
+
+@app.function(image=image, timeout=8 * HOUR, volumes={str(STORE): volume})
+def practice():
+    """Trains everything side by side, then scores every version on the practice questions."""
+    prepare.remote()
+    ready, failed = ["original"], []
+    for result in train.map(SKILLS, return_exceptions=True):
+        if isinstance(result, BaseException):
+            failed.append(str(result))
+            continue
+        skill, seconds, held = result
+        ready.append(skill)
+        print(f"{skill}: trained in {seconds / 60:.0f} min. Held-back loss {held['before']} -> {held['after']}")
+    for result in score.map(ready, return_exceptions=True):
+        if isinstance(result, BaseException):
+            failed.append(str(result))
+            continue
+        version, summary = result
+        print(f"{version}: " + ", ".join(f"{k} {v['correct']}/{v['answered']}" for k, v in summary.items()))
+    if failed:
+        raise RuntimeError("Not everything finished:\n" + "\n".join(failed))
+    print("All done. To get the results:\n"
+          "    modal volume get switching-model results/practice results\n"
+          "    python scripts/compare.py results/practice")
+
+
+@app.function(timeout=HOUR // 2, **gpu_job)
+def check_gpu():
+    run("check", f"{REPO}/baseline.py", "--selftest", "--only", "code", "mbpp")
+    run("check", f"{REPO}/training/train.py", "law", "--trial")
+    run("check", f"{REPO}/training/train.py", "shared", "--trial")
+    run("check", f"{REPO}/baseline.py", "--split", "dev", "--n", "48", "--only", *BENCHES, *BATCH,
+        "--out", f"results/check-{GPU}")
+
+
+@app.local_entrypoint()
+def check():
+    """Tries everything once on a small scale. The training trial saves nothing."""
+    prepare.remote()
+    check_gpu.remote()

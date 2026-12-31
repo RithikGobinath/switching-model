@@ -4,6 +4,7 @@
     pytest
 """
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -296,3 +297,32 @@ def test_prompts_have_no_placeholder_to_copy():
 def test_both_kinds_of_memory_error_are_recognised():
     assert b.out_of_memory(RuntimeError("CUDA driver error: out of memory"))
     assert not b.out_of_memory(RuntimeError("shape mismatch"))
+
+
+MBPP_TASK = dict(stub="", entry_point="add",
+                 test="def assertion(out, exp, atol):\n    assert out == exp\n\n"
+                      "for inp, exp in zip([[1, 2], [3, 4]], [3, 7]):\n    assertion(add(*inp), exp, 0)\n")
+
+
+@needs_sandbox
+@pytest.mark.parametrize("code, result", [
+    ("def add(a, b):\n    return a + b", "pass"),
+    ("def add(a, b):\n    return a - b", "fail"),
+    ("def plus(a, b):\n    return a + b", "fail"),
+    ("", "fail"),
+])
+def test_mbpp_code(code, result):
+    assert b.run_code(MBPP_TASK, code) == result
+
+
+def test_mbpp_questions(monkeypatch):
+    row = dict(task_id=2, prompt="Write a function to add two numbers.", code="def add(a, b):\n    return a + b",
+               test_list=["assert add(1, 2) == 3", "assert add(3, 4) == 7"], test=MBPP_TASK["test"])
+    monkeypatch.setitem(sys.modules, "datasets", types.SimpleNamespace(load_dataset=lambda *a, **k: [row]))
+    item, = b.load_mbpp()
+    assert item["entry_point"] == "add" and item["id"] == "Mbpp/2"
+    assert "add(1, 2) == 3" in item["prompt"]                # the name has to be given...
+    assert "add(3, 4) == 7" not in item["prompt"]            # ...but no more of the tests than needed
+    row["test"] = "print('no tests')"
+    with pytest.raises(ValueError):
+        b.load_mbpp()

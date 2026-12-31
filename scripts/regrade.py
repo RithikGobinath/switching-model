@@ -25,7 +25,7 @@ def main(folder, save=False):
         if not rows:
             continue
         chosen[bench] = b.choose(bench, b.LOADERS[bench](), settings["split"], 0, settings["seed"])
-        if bench == "code":
+        if bench in b.CODING:
             continue
         items = {i["id"]: i for i in chosen[bench]}
         before, gained, lost, moved = sum(r["correct"] for r in rows), 0, 0, 0

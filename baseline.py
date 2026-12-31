@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Scores the model on three public benchmarks, as it is or with a trained adapter.
+"""Scores the model on public benchmarks, as it is or with a trained adapter.
 
     python baseline.py --selftest          check datasets and grading (no GPU needed)
     python baseline.py                     quick look: up to 50 practice questions each
@@ -9,6 +9,7 @@
 Benchmarks: legal  = LEXam, 4-option multiple choice
             visual = MathVision, a fixed sample of 1,250 questions
             code   = HumanEval+
+            mbpp   = MBPP+, more coding problems: HumanEval+ alone is too small to show small gains
 
 Every answer is saved as soon as it is graded, so you can stop and rerun the same
 command to carry on where you left off.
@@ -32,7 +33,8 @@ from pathlib import Path
 os.environ["USE_HUB_KERNELS"] = "0"
 
 MODEL = "Qwen/Qwen3.5-2B"
-BENCHES = ("legal", "visual", "code")
+BENCHES = ("legal", "visual", "code", "mbpp")
+CODING = ("code", "mbpp")     # these run code the model wrote, so they need the sandbox
 PROMPT_VERSION = 4            # raise this if you edit any prompt below
 VISUAL_QUESTIONS = 1250       # of MathVision's 3,040: enough for about +/-3 points, in reasonable time
 MAX_PIXELS = 1_000_000        # larger images are shrunk so they fit in 8 GB
@@ -139,7 +141,26 @@ def load_code():
     return items
 
 
-LOADERS = dict(legal=load_legal, visual=load_visual, code=load_code)
+def load_mbpp():
+    from datasets import load_dataset
+    items = []
+    for r in load_dataset("evalplus/mbppplus", split="test"):
+        called = re.findall(r"^\s*assertion\((\w+)\(\*inp\)", r["test"], flags=re.M)
+        name = called[-1] if called else None
+        if name is None or f"def {name}" not in r["code"]:
+            raise ValueError(f"MBPP {r['task_id']}: can't tell which function is tested")
+        # one example test, as is usual for MBPP: without it, nobody could know the function's name
+        prompt = ("Write this Python function. Reply with the whole function, including any "
+                  "imports, in one ```python code block.\n\n"
+                  f"{r['prompt'].strip()}\n\nIt must pass this test:\n\n"
+                  f"```python\n{r['test_list'][0].strip()}\n```")
+        uid = f"Mbpp/{r['task_id']}"
+        items.append(dict(id=uid, key=uid, prompt=prompt, image=None, group="all", gold=None, stub="",
+                          test=r["test"], entry_point=name, solution=r["code"]))
+    return items
+
+
+LOADERS = dict(legal=load_legal, visual=load_visual, code=load_code, mbpp=load_mbpp)
 
 
 def choose(bench, items, split, n, seed):
@@ -337,13 +358,11 @@ _r.setrlimit(_r.RLIMIT_FSIZE, (1 << 20, 1 << 20))
 def run_code(item, code, sandboxed=True):
     """Runs one answer against the benchmark's tests. Returns 'pass', 'fail' or 'timeout'."""
     done = "finished-" + hashlib.sha1(os.urandom(16)).hexdigest()
-    program = "\n".join([
-        LIMITS.format(cpu=CODE_SECONDS),
-        item["stub"].rstrip() + "\n    pass\n",       # keeps the helpers and imports it came with
-        code, "",
-        item["test"], "",
-        f"check({item['entry_point']})",
-        f"print({done!r})"])
+    # HumanEval+ gives the start of the function, with helpers and imports. MBPP+ tests run by themselves
+    before = item["stub"].rstrip() + "\n    pass\n" if item["stub"] else ""
+    check = f"check({item['entry_point']})" if item["stub"] else ""
+    program = "\n".join([LIMITS.format(cpu=CODE_SECONDS), before, code, "", item["test"], "", check,
+                         f"print({done!r})"])
     command = (BWRAP if sandboxed else []) + [sys.executable, "-I", "-"]
     env = dict(PATH=os.environ.get("PATH", ""), HOME="/tmp", OPENBLAS_NUM_THREADS="1",
                OMP_NUM_THREADS="1")
@@ -562,7 +581,7 @@ def run_bench(bench, items, model, processor, args, out_dir, sandboxed):
     with path.open("a", encoding="utf-8") as f:
         def save(a, cut):
             item = a.item
-            if bench == "code":
+            if bench in CODING:
                 code = find_code(a.text, item["entry_point"])
                 read = None if code is None else run_code(item, code, sandboxed)
                 correct, readable = read == "pass", code is not None
@@ -646,7 +665,7 @@ def selftest(only, sandboxed):
         if len({i["id"] for i in items}) != len(items):
             print("  PROBLEM: repeated question ids")
             ok = False
-        if bench == "code":
+        if bench in CODING:
             with ThreadPoolExecutor(max(1, (os.cpu_count() or 2) // 2)) as pool:
                 got = list(pool.map(lambda i: run_code(i, i["stub"] + i["solution"], sandboxed), items))
                 empty = list(pool.map(lambda i: run_code(i, "", sandboxed), items[:20]))
@@ -670,7 +689,7 @@ def selftest(only, sandboxed):
 
 
 def main():
-    p = argparse.ArgumentParser(description="Score the original model on three public benchmarks.")
+    p = argparse.ArgumentParser(description="Score the model on public benchmarks.")
     p.add_argument("--selftest", action="store_true", help="check datasets and grading, then stop")
     p.add_argument("--split", choices=("dev", "test"), default="dev",
                    help="dev = practice questions (default); test = the ones that count")
@@ -691,9 +710,9 @@ def main():
     args = p.parse_args()
 
     sandboxed = sandbox_ready()
-    if "code" in args.only and not sandboxed:
+    if set(CODING) & set(args.only) and not sandboxed:
         if not args.allow_unsandboxed_code:
-            sys.exit("The coding benchmark runs code the model wrote. Install the sandbox first:\n"
+            sys.exit("The coding benchmarks run code the model wrote. Install the sandbox first:\n"
                      "    sudo apt install bubblewrap\n"
                      "or leave coding out with: --only legal visual")
         print("Warning: running the model's code without a sandbox.")
