@@ -57,7 +57,7 @@ python training/train.py law             # 3. trains adapters/law
 python baseline.py --adapter adapters/law --only legal     # 4. scores it on practice questions
 ```
 
-Repeat for `visual`, `code` and `shared`, or do everything in one night with [`scripts/train_and_score.sh`](../scripts/train_and_score.sh). You can stop any of them with Ctrl+C and run the same command to carry on.
+Repeat for `visual`, `code` and `shared`, or do everything in one night with [`scripts/train_and_score.sh`](../scripts/train_and_score.sh), or faster on [rented GPUs](running.md#running-it-on-rented-gpus). You can stop any of them with Ctrl+C and run the same command to carry on.
 
 `data/manifest.json` records how many examples were kept, where they came from, and why the rest were left out. The one for our data is in [`training/data_manifest.json`](../training/data_manifest.json).
 
@@ -65,4 +65,5 @@ Repeat for `visual`, `code` and `shared`, or do everything in one night with [`s
 
 - **Held-back loss** is printed before and after training, on examples the adapter never saw. If it doesn't fall, the adapter learned nothing useful.
 - **A higher score isn't enough on its own.** The original model leaves two thirds of visual answers unfinished, so an adapter can gain just by being brief. Compare finished and cut-off answers separately.
-- **HumanEval+ has only 163 usable questions,** so it can only show large differences. Add MBPP+ before the final comparison.
+- **HumanEval+ has only 163 usable questions,** so it can only show large differences on its own. MBPP+ adds 377 more, and [`scripts/compare.py`](../scripts/compare.py) counts the two together.
+- **Compare question by question.** `scripts/compare.py` counts how many answers each version gained and lost, and how often chance alone would give a gap that big.

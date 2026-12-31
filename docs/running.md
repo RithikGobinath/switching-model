@@ -96,6 +96,43 @@ The policy setting applies to this one command only. Progress is in `results/log
 touch results/logs/STOP
 ```
 
+## Running it on rented GPUs
+
+[`scripts/modal_run.py`](../scripts/modal_run.py) trains and scores on [Modal](https://modal.com), with several GPUs working side by side. In December 2026, Modal's Starter plan included $30 of computing a month, but needed a card on file.
+
+1. Create an account. Under **Usage & Billing**, set a workspace budget of $30.
+2. Install Modal's tool and sign in. This opens your browser:
+
+   ```bash
+   pip install modal
+   modal token new --expires-in 30d
+   ```
+
+3. Send the training data, then try everything on a small scale:
+
+   ```bash
+   modal volume create switching-model --version 2
+   modal volume put switching-model data data
+   modal run scripts/modal_run.py::check
+   ```
+
+4. Train all four adapters, and score them and the original model on practice questions. You can close the laptop once it has started:
+
+   ```bash
+   modal run --detach scripts/modal_run.py::practice
+   ```
+
+5. Get the answers and compare the versions:
+
+   ```bash
+   modal volume get switching-model results/practice results
+   python scripts/compare.py results/practice
+   ```
+
+The check took 10 minutes and cost $0.24 on December 31, 2026. From its speeds, step 4 should take about 2.5 hours and cost about $8 on A10 GPUs.
+
+If something stops, run the same command again: finished parts are skipped. `modal billing summary` shows what it has cost.
+
 ## Reading the results
 
 - **score** comes with its **95% range**. A wide range means too few questions.

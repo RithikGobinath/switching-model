@@ -26,7 +26,7 @@ def main(folder):
     table = {}
     for bench in b.BENCHES:
         rows = b.read_rows(folder / f"{bench}.jsonl")
-        if not rows or bench == "code":
+        if not rows or bench in b.CODING:
             continue
         items = {i["id"]: i for i in b.LOADERS[bench]()}
         print(f"\n{bench}, {len(rows)} practice questions")

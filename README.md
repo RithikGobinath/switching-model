@@ -40,13 +40,13 @@ Switching only counts as a success if it beats two rivals on public benchmarks:
 
 ## How it's measured
 
-The model is [Qwen3.5-2B](https://huggingface.co/Qwen/Qwen3.5-2B), scored on 3,068 questions from three public benchmarks:
+The model is [Qwen3.5-2B](https://huggingface.co/Qwen/Qwen3.5-2B), scored on 3,445 questions from four public benchmarks:
 
 | Skill | Benchmark | Questions | Graded by |
 |---|---|---|---|
 | Law | [LEXam](https://arxiv.org/abs/2505.12864), multiple choice | 1,655 | Matching the letter |
 | Visual reasoning | [MathVision](https://arxiv.org/abs/2402.14804), a fixed sample | 1,250 | Matching the letter or the value |
-| Coding | [HumanEval+](https://arxiv.org/abs/2305.01210) | 163 | Running the code against tests |
+| Coding | [HumanEval+ and MBPP+](https://arxiv.org/abs/2305.01210) | 163 + 377 | Running the code against tests |
 
 To keep comparisons honest:
 
@@ -63,9 +63,9 @@ The original model, with no adapters, on the test questions:
 |---|---|---|
 | Law | 35.8% (479/1,338) | 33.3-38.4% |
 | Visual reasoning | 36.3% (359/988) | 33.4-39.4% |
-| Coding | 53.1% (69/130) | 44.5-61.4% |
+| Coding (HumanEval+ only) | 53.1% (69/130) | 44.5-61.4% |
 
-Guessing would score about 25% on law.
+Guessing would score about 25% on law. MBPP+ was added later, because 130 questions can only show large differences, so the original model still needs a score on it.
 
 **These are the scores to beat.** They come from a second, fairer run. The first one's answer-length limit cut off 34% of law answers and 72% of visual ones, so a specialist could have "won" just by being brief. The second doubled the limit and made unfinished answers commit to a final choice.
 
@@ -76,6 +76,7 @@ Guessing would score about 25% on law.
 - **The model copied the prompt.** Told to finish with `Answer: <letter>`, it often wrote exactly that. The placeholder is gone.
 - **The grader missed some right answers.** A `Final Answer:` heading with the answer on the line below was marked unreadable. Fixing it added 14 right visual answers and changed nothing on law.
 - **One HumanEval+ problem can't be graded.** The published test for `HumanEval/32` passes its arguments in the wrong order. Even with that corrected, the official solution fails 7 of its 886 inputs, so it's left out.
+- **One MBPP+ problem can't be graded either.** `Mbpp/596` asks for the size of a tuple in memory, which depends on the version of Python.
 - **MathVista was too easy.** The original model scored 80% on 50 practice questions, which left little room to improve. MathVision replaced it.
 - **Answering one group at a time was slow.** Now finished answers leave every 512 tokens and new ones take their place.
 
@@ -102,7 +103,7 @@ You can stop with Ctrl+C and run the same command to carry on. Setup from scratc
 |---|---|
 | [`baseline.py`](baseline.py) | Loads the benchmarks, runs the model, grades the answers and reports scores |
 | [`baselines/`](baselines/README.md) | Past scores, their known problems, and how settings were chosen |
-| [`scripts/`](scripts) | Overnight runner, and tools for comparing answer-length limits and re-grading saved answers |
+| [`scripts/`](scripts) | Runners for overnight and for rented GPUs, and tools for comparing versions and re-grading saved answers |
 | [`tests/`](tests/test_baseline.py) | Tests for grading, the sandbox, batching, training data and training |
 | [`training/`](docs/training.md) | Builds the training data and trains the adapters |
 | [`docs/`](docs/running.md) | Guides for [running](docs/running.md) and [training](docs/training.md) |

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Trains the three specialists and the shared rival, then scores them and the original model on the
-# PRACTICE questions. Safe to rerun: finished parts are skipped and a stopped one carries on.
+# PRACTICE questions of every skill. Safe to rerun: finished parts are skipped and a stopped one carries on.
 # To run it only while plugged in:
 #   run_when_plugged_in.ps1 -Script scripts/train_and_score.sh
 cd "$(dirname "$0")/.." || exit 1
@@ -25,9 +25,7 @@ score() {                               # name, then the benchmarks to run
 for skill in law visual code shared; do
     step "train $skill" python training/train.py "$skill"
 done
-score original legal visual code
-score law legal
-score visual visual
-score code code
-score shared legal visual code
+for version in original law visual code shared; do
+    score "$version" legal visual code mbpp
+done
 echo done > results/logs/DONE
