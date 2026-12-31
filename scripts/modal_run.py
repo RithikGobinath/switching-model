@@ -3,6 +3,9 @@
     modal run scripts/modal_run.py::check                 a few cents: sandbox, speed and memory
     modal run --detach scripts/modal_run.py::practice     trains all four adapters, then scores the
                                                           original and every adapter on practice questions
+    modal run scripts/modal_run.py::own_answers --n 40    a small trial of the next one
+    modal run --detach scripts/modal_run.py::own_answers  builds training data from the model's own right
+                                                          answers, see training/own_answers.py
 
 With --detach it carries on after you close the laptop. Everything is kept in a Modal volume called
 switching-model, and finished parts are skipped, so after a problem you can run the same command again.
@@ -28,23 +31,32 @@ HERE = Path(__file__).resolve().parents[1]
 app = modal.App("switching-model")
 volume = modal.Volume.from_name("switching-model", create_if_missing=True, version=2)
 image = modal.Image.debian_slim(python_version="3.12").apt_install("bubblewrap")
+# vLLM writes many answers at once, far faster. Only for making training data: scores always come from
+# baseline.py, because answers differ slightly between the two
+engine = modal.Image.debian_slim(python_version="3.12").pip_install("vllm==0.36.0")
+
+
+def with_our_files(i):
+    return (i.env({"HF_HOME": f"{STORE}/hf", "PYTHONUNBUFFERED": "1", "HF_HUB_DISABLE_PROGRESS_BARS": "1"})
+            .add_local_file(HERE / "baseline.py", f"{REPO}/baseline.py")
+            .add_local_file(HERE / "baselines/v2/run.json", f"{REPO}/baselines/v2/run.json")
+            .add_local_dir(HERE / "training", f"{REPO}/training", ignore=["__pycache__"]))
+
+
 if modal.is_local():                                 # the files are already there on Modal's side
-    image = (image.pip_install_from_requirements(str(HERE / "requirements.txt"))
-             .env({"HF_HOME": f"{STORE}/hf", "PYTHONUNBUFFERED": "1", "HF_HUB_DISABLE_PROGRESS_BARS": "1"})
-             .add_local_file(HERE / "baseline.py", f"{REPO}/baseline.py")
-             .add_local_file(HERE / "baselines/v2/run.json", f"{REPO}/baselines/v2/run.json")
-             .add_local_dir(HERE / "training", f"{REPO}/training", ignore=["__pycache__"]))
+    image = with_our_files(image.pip_install_from_requirements(str(HERE / "requirements.txt")))
+    engine = with_our_files(engine)
 
 # The GPU jobs run code the model wrote. bubblewrap shuts it in, and the whole job is offline as well.
 gpu_job = dict(image=image, gpu=GPU, cpu=2.0, memory=16384, volumes={str(STORE): volume}, block_network=True)
 
 
-def run(name, *command):
+def run(name, *command, online=False):
     """Runs one of our scripts, showing its output and keeping a copy in the volume."""
     volume.reload()
     log = STORE / "logs" / f"{name}.log"
     log.parent.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, HF_HUB_OFFLINE="1", HF_DATASETS_OFFLINE="1")
+    env = dict(os.environ, **({} if online else {"HF_HUB_OFFLINE": "1", "HF_DATASETS_OFFLINE": "1"}))
     with log.open("a", encoding="utf-8") as f:
         f.write(f"== {' '.join(command)}\n")
         with subprocess.Popen(["python", *command], cwd=STORE, env=env, text=True, errors="replace",
@@ -118,6 +130,38 @@ def practice():
     print("All done. To get the results:\n"
           "    modal volume get switching-model results/practice results\n"
           "    python scripts/compare.py results/practice")
+
+
+OWN = f"{REPO}/training/own_answers.py"
+
+
+@app.function(image=image, cpu=4.0, memory=16384, timeout=2 * HOUR, volumes={str(STORE): volume})
+def own_questions(skill, n, folder):
+    if n or not (STORE / folder / "questions" / f"{skill}.jsonl").exists():
+        run(f"{folder}-questions-{skill}", OWN, "questions", skill, "--n", str(n), "--out", folder, online=True)
+
+
+@app.function(timeout=3 * HOUR, max_containers=3, **{**gpu_job, "image": engine})
+def own_tries(skill, folder):
+    run(f"{folder}-tries-{skill}", OWN, "tries", skill, "--out", folder)
+
+
+@app.function(image=image, cpu=8.0, memory=16384, timeout=HOUR, volumes={str(STORE): volume}, block_network=True)
+def own_pick(skill, folder):
+    run(f"{folder}-pick-{skill}", OWN, "pick", skill, "--out", folder)
+
+
+@app.function(image=image, timeout=8 * HOUR, volumes={str(STORE): volume})
+def own_answers(n: int = 0):
+    """Questions, tries and picking for all three skills side by side. A trial goes to its own folder."""
+    folder = f"own-trial-{n}" if n else "own"
+    failed = []
+    for step in (own_questions, own_tries, own_pick):
+        jobs = [(s, n, folder) if step is own_questions else (s, folder) for s in ("law", "visual", "code")]
+        failed += [str(r) for r in step.starmap(jobs, return_exceptions=True) if isinstance(r, BaseException)]
+        if failed:
+            raise RuntimeError("Not everything finished:\n" + "\n".join(failed))
+    print(f"All done. To get it:  modal volume get switching-model {folder} .")
 
 
 @app.function(timeout=HOUR // 2, **gpu_job)

@@ -43,8 +43,12 @@ def read_data(folder, skills):
         if not path.exists():
             sys.exit(f"{path} is missing. Run: python training/prepare_data.py")
         rows = [dict(json.loads(l), skill=skill) for l in path.read_text(encoding="utf-8").splitlines()]
-        rows.sort(key=lambda r: b.sha(f"held back:{r['id']}"))
+        # two answers to the same question stay on the same side
+        about = lambda r: r.get("question", r["id"])                                 # noqa: E731
+        rows.sort(key=lambda r: (b.sha(f"held back:{about(r)}"), r["id"]))
         cut = min(HELD_BACK, len(rows) // 10)
+        while 0 < cut < len(rows) and about(rows[cut]) == about(rows[cut - 1]):
+            cut += 1
         held += rows[:cut]
         train += rows[cut:]
     return train, held

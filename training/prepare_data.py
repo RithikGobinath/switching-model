@@ -173,10 +173,13 @@ def visual_example(r):
                    f"{work}\n\nAnswer: {answer}", image=r["image"]), None
 
 
+OPTION = re.compile(r"(?:^|[\s(])([A-E])[).:]\s*(.+?)(?=\s*\(?[A-E][).:]\s|\n|$)")
+
+
 def agreed_answer(question, given, key):
     """The solution's answer in the form the benchmark asks for, or None if the key disagrees."""
     given, key = (re.sub(r"^\$+|\$+$", "", (b.unbox(x) or x).strip()).strip() for x in (given, key))
-    options = dict(re.findall(r"(?:^|[\s(])([A-E])[).:]\s*(.+?)(?=\s*\(?[A-E][).:]\s|\n|$)", question))
+    options = dict(OPTION.findall(question))
     letter, right = (re.fullmatch(r"\(?([A-E])\)?\.?", x) for x in (given, key))
     if len(options) >= 2:
         if not letter or letter.group(1) not in options:
