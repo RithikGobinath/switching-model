@@ -43,8 +43,9 @@ GPU_SHARE = 0.88              # leave some for Windows: past this it spills into
 CHUNK = 512                   # answers pause this often, so finished ones make room for others
 CODE_SECONDS = 30             # time limit for one coding answer
 # HumanEval/32 can't be graded: its published test passes arguments in the wrong order, and even
-# with that corrected, the official solution fails on 7 of its 886 inputs.
-UNGRADABLE = {"HumanEval/32"}
+# with that corrected, the official solution fails on 7 of its 886 inputs. Mbpp/596 asks for the size
+# of a tuple in memory, which depends on the version of Python.
+UNGRADABLE = {"HumanEval/32", "Mbpp/596"}
 FINISH = 'Think it through briefly. End with a final line that starts with "Answer:" followed by only '
 A_LETTER, A_VALUE = "the letter of the option you choose.", "your final answer."
 
@@ -145,16 +146,18 @@ def load_mbpp():
     from datasets import load_dataset
     items = []
     for r in load_dataset("evalplus/mbppplus", split="test"):
+        uid = f"Mbpp/{r['task_id']}"
+        if uid in UNGRADABLE:
+            continue
         called = re.findall(r"^\s*assertion\((\w+)\(\*inp\)", r["test"], flags=re.M)
         name = called[-1] if called else None
         if name is None or f"def {name}" not in r["code"]:
-            raise ValueError(f"MBPP {r['task_id']}: can't tell which function is tested")
+            raise ValueError(f"{uid}: can't tell which function is tested")
         # one example test, as is usual for MBPP: without it, nobody could know the function's name
         prompt = ("Write this Python function. Reply with the whole function, including any "
                   "imports, in one ```python code block.\n\n"
                   f"{r['prompt'].strip()}\n\nIt must pass this test:\n\n"
                   f"```python\n{r['test_list'][0].strip()}\n```")
-        uid = f"Mbpp/{r['task_id']}"
         items.append(dict(id=uid, key=uid, prompt=prompt, image=None, group="all", gold=None, stub="",
                           test=r["test"], entry_point=name, solution=r["code"]))
     return items
@@ -669,6 +672,9 @@ def selftest(only, sandboxed):
             with ThreadPoolExecutor(max(1, (os.cpu_count() or 2) // 2)) as pool:
                 got = list(pool.map(lambda i: run_code(i, i["stub"] + i["solution"], sandboxed), items))
                 empty = list(pool.map(lambda i: run_code(i, "", sandboxed), items[:20]))
+            # a slow one can time out when many run at once, so it gets a second try on its own
+            got = [run_code(i, i["stub"] + i["solution"], sandboxed) if g == "timeout" else g
+                   for i, g in zip(items, got)]
             wrong = [f"{i['id']} ({g})" for i, g in zip(items, got) if g != "pass"]
             print(f"  official solutions that pass: {len(items) - len(wrong)}/{len(items)}")
             if wrong:
