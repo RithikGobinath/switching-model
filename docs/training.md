@@ -11,7 +11,7 @@ Four adapters get trained: one specialist each for law, visual reasoning and cod
 | Coding | 2,952 | 0.5 h | 5.5 GB |
 | Shared | 8,223 | 2.1 h | 6.1 GB |
 
-Times are estimates from a trial on an RTX 5060 Laptop. 48 more examples per skill are held back to check that it's learning.
+These are for the first training, estimated from a trial on an RTX 5060 Laptop. 48 more examples per skill are held back to check that it's learning.
 
 ## Keeping the comparison fair
 
@@ -20,7 +20,26 @@ Times are estimates from a trial on an RTX 5060 Laptop. 48 more examples per ski
 - **Same test.** All of them are scored with `baseline.py`, with the same prompts and settings as the [baseline](../baselines/README.md).
 - **Settings are chosen on practice questions,** never on test questions, with the same number of tries for each adapter.
 
-## The training data
+## The second set of training data: the model's own right answers
+
+In the first training, the adapters copied the short style of answers written by others, and got worse. So [`own_answers.py`](../training/own_answers.py) collects answers the original model wrote itself:
+
+1. It answers each training question several times: 8 for law and visual, 4 for coding.
+2. An answer is kept only if it's right, finished within the benchmark's 2,048 tokens, and ends the way the benchmark asks for. Coding answers have to pass all of the problem's tests.
+3. Questions it gets right only some of the time come first. Ones it always gets right count once at most, because they teach little.
+4. Multiple choice counts only if at least half of the tries were right, so lucky guesses stay out.
+
+| Skill | Questions | License |
+|---|---|---|
+| Law | [MMMLU](https://huggingface.co/datasets/openai/MMMLU)'s law subjects in German, and [Bar Exam QA](https://huggingface.co/datasets/reglab/barexam_qa) in English | MIT, CC BY-SA 4.0 |
+| Visual | The same math sources from MMFineReason, using only the answer keys | Apache 2.0; its sources may have their own |
+| Coding | OpenCodeInstruct, using only the tests | CC BY 4.0 |
+
+The law questions are mostly about US law, while the benchmark is mostly Swiss. They can teach the model to work through an exam question, but not Swiss law. LEXam's own open questions have no answer key, so they can't be used this way.
+
+The same checks [keep test questions out](#keeping-test-questions-out).
+
+## The first set of training data
 
 | Skill | Source | License | Why |
 |---|---|---|---|
@@ -46,6 +65,8 @@ None of the pages for these sets says they were checked against our benchmarks, 
 This can't catch a question that was reworded or translated. The law data is the closest to its benchmark, since both come from LEXam, so a law gain needs the most caution.
 
 ## Steps
+
+These rebuild the first training. For the second set of data, see [running it on rented GPUs](running.md#running-it-on-rented-gpus).
 
 ```bash
 source venv/bin/activate
