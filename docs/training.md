@@ -37,6 +37,16 @@ In the first training, the adapters copied the short style of answers written by
 
 The law questions are mostly about US law, while the benchmark is mostly Swiss. They can teach the model to work through an exam question, but not Swiss law. LEXam's own open questions have no answer key, so they can't be used this way.
 
+What it produced on December 31, 2026, with the details in [`own_manifest.json`](../training/own_manifest.json):
+
+| Skill | Questions tried | Answers right and finished | Examples kept | Median answer |
+|---|---|---|---|---|
+| Law | 2,888 | 37% | 1,998, from 1,074 questions | 431 tokens |
+| Visual | 4,000 | 49% | 3,000, from 1,663 questions | 648 tokens |
+| Coding | 3,500 | 63% | 3,000, from 1,788 questions | 173 tokens |
+
+**The law examples are the weakest.** Only the final letter can be checked, and the working behind a right letter is sometimes wrong: some answers misread the law or cite cases that look made up. Picture answers have the same limit, but a right number is harder to reach by luck. Coding answers are checked by running them.
+
 The same checks [keep test questions out](#keeping-test-questions-out).
 
 ## The first set of training data
