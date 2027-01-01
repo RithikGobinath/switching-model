@@ -15,6 +15,7 @@ Modal's December 2026 prices. Set a workspace budget in Modal as well, under Usa
 """
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -70,16 +71,16 @@ def run(name, *command, online=False):
 
 
 @app.function(image=image, cpu=2.0, memory=8192, timeout=HOUR, volumes={str(STORE): volume})
-def prepare():
+def prepare(data="data"):
     """Downloads the model and the benchmarks once, so that the GPU jobs can run offline."""
     import sys
     sys.path.insert(0, str(REPO))
     import baseline
     from huggingface_hub import snapshot_download
     volume.reload()
-    missing = [f"data/{s}.jsonl" for s in ("law", "visual", "code") if not (STORE / f"data/{s}.jsonl").exists()]
+    missing = [f"{data}/{s}.jsonl" for s in ("law", "visual", "code") if not (STORE / data / f"{s}.jsonl").exists()]
     if missing:
-        raise SystemExit(f"Missing: {', '.join(missing)}. Run: modal volume put switching-model data data")
+        raise SystemExit(f"Missing: {', '.join(missing)}. Run: modal volume put switching-model {data} {data}")
     known = json.loads((REPO / "baselines/v2/run.json").read_text())["revision"]
     snapshot_download(baseline.MODEL)
     found = baseline.model_revision(baseline.MODEL)
@@ -91,35 +92,44 @@ def prepare():
 
 
 @app.function(timeout=3 * HOUR, max_containers=4, **gpu_job)
-def train(skill):
-    run(f"train-{skill}", f"{REPO}/training/train.py", skill)
-    record = json.loads((STORE / "adapters" / skill / "train.json").read_text())
+def train(skill, data, adapters):
+    run(f"{adapters}-train-{skill}", f"{REPO}/training/train.py", skill, "--data", data,
+        "--out", f"{adapters}/{skill}")
+    record = json.loads((STORE / adapters / skill / "train.json").read_text())
     if "after" not in record["held_back"]:
         raise RuntimeError(f"{skill} was stopped before it finished. Run the same command to carry on.")
     return skill, record["seconds"], record["held_back"]
 
 
 @app.function(timeout=2 * HOUR, max_containers=5, **gpu_job)
-def score(version):
-    adapter = () if version == "original" else ("--adapter", f"adapters/{version}")
-    run(f"score-{version}", f"{REPO}/baseline.py", "--split", "dev", "--n", "0", "--only", *BENCHES, *BATCH,
-        *adapter, "--out", f"results/practice/{version}")
-    return version, json.loads((STORE / "results/practice" / version / "summary.json").read_text())
+def score(version, adapters, results):
+    volume.reload()
+    first = STORE / "results/practice/original"
+    if version == "original" and first.exists() and not (STORE / results / version).exists():
+        shutil.copytree(first, STORE / results / version)      # the same model and settings: no need to repeat
+    adapter = () if version == "original" else ("--adapter", f"{adapters}/{version}")
+    run(f"{adapters}-score-{version}", f"{REPO}/baseline.py", "--split", "dev", "--n", "0", "--only", *BENCHES,
+        *BATCH, *adapter, "--out", f"{results}/{version}")
+    return version, json.loads((STORE / results / version / "summary.json").read_text())
 
 
 @app.function(image=image, timeout=8 * HOUR, volumes={str(STORE): volume})
-def practice():
-    """Trains everything side by side, then scores every version on the practice questions."""
-    prepare.remote()
+def practice(name: str = "", data: str = "data"):
+    """Trains everything side by side, then scores every version on the practice questions.
+
+    Each experiment after the first gets a name, so that nothing from an earlier one is replaced:
+    --name own --data own trains adapters-own/ on own/ and scores into results/practice-own/."""
+    adapters, results = (f"{x}-{name}" if name else x for x in ("adapters", "results/practice"))
+    prepare.remote(data)
     ready, failed = ["original"], []
-    for result in train.map(SKILLS, return_exceptions=True):
+    for result in train.starmap([(s, data, adapters) for s in SKILLS], return_exceptions=True):
         if isinstance(result, BaseException):
             failed.append(str(result))
             continue
         skill, seconds, held = result
         ready.append(skill)
         print(f"{skill}: trained in {seconds / 60:.0f} min. Held-back loss {held['before']} -> {held['after']}")
-    for result in score.map(ready, return_exceptions=True):
+    for result in score.starmap([(v, adapters, results) for v in ready], return_exceptions=True):
         if isinstance(result, BaseException):
             failed.append(str(result))
             continue
@@ -128,8 +138,8 @@ def practice():
     if failed:
         raise RuntimeError("Not everything finished:\n" + "\n".join(failed))
     print("All done. To get the results:\n"
-          "    modal volume get switching-model results/practice results\n"
-          "    python scripts/compare.py results/practice")
+          f"    modal volume get switching-model {results} results\n"
+          f"    python scripts/compare.py {results}")
 
 
 OWN = f"{REPO}/training/own_answers.py"
@@ -171,6 +181,13 @@ def check_gpu():
     run("check", f"{REPO}/training/train.py", "shared", "--trial")
     run("check", f"{REPO}/baseline.py", "--split", "dev", "--n", "48", "--only", *BENCHES, *BATCH,
         "--out", f"results/check-{GPU}")
+
+
+@app.function(timeout=HOUR // 2, **gpu_job)
+def time_training(data: str = "own"):
+    """How long training would take on some data. Saves nothing."""
+    for skill in SKILLS:
+        run(f"{data}-time-{skill}", f"{REPO}/training/train.py", skill, "--trial", "--data", data)
 
 
 @app.local_entrypoint()

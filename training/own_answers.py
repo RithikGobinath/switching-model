@@ -33,8 +33,8 @@ SKILLS = d.SKILLS
 SOURCES = dict(law=("openai/MMMLU", "cais/mmlu", "reglab/barexam_qa"), visual=d.SOURCES["visual"],
                code=d.SOURCES["code"])
 MMLU_LAW = ("professional_law", "international_law", "jurisprudence")
-QUESTIONS = dict(law=0, visual=5000, code=3500)     # 0 means all there are
-TRIES = 4
+QUESTIONS = dict(law=0, visual=4000, code=3500)     # 0 means all there are
+TRIES = dict(law=8, visual=8, code=4)               # more where the model is right less often
 TOKENS = 2048               # the benchmarks' own limit: an answer has to fit in it to be kept
 PER_QUESTION = 2            # most answers kept for one question
 EXAMPLES = 3000             # most examples per skill, as in the first training
@@ -129,7 +129,10 @@ READERS = dict(law=law_questions, visual=visual_questions, code=code_questions)
 def collect(skill, bench, count_tokens, want, folder):
     """Up to `want` questions that share nothing with a benchmark, and why others were left out."""
     kept, left_out, seen = [], Counter(), set()
-    for q, why in READERS[skill](bench):
+    found = READERS[skill](bench)
+    if skill == "law":                              # small, and sorted by subject. The others are already mixed
+        found = sorted(found, key=lambda f: b.sha(f[0]["prompt"] if f[0] else ""))
+    for q, why in found:
         if q is not None:
             key = " ".join(d.words_of(q["prompt"]))
             if key in seen:
@@ -177,11 +180,12 @@ def questions(args):
 # ---------------------------------------------------------------- 2. tries
 
 def tries(args):
-    """Answers every question args.tries times. Safe to stop and rerun."""
+    """Answers every question several times. Safe to stop and rerun."""
     from PIL import Image
     from transformers import AutoProcessor
     from vllm import LLM, SamplingParams
     skill, = args.only
+    times = args.tries or TRIES[skill]
     todo = b.read_rows(args.out / "questions" / f"{skill}.jsonl")
     todo = todo[:args.n] if args.n else todo
     path = args.out / "tries" / f"{skill}.jsonl"
@@ -190,13 +194,13 @@ def tries(args):
     write_rows(path, rows)                          # drops a line cut short when it was stopped
     done = {r["id"] for r in rows}
     todo = [q for q in todo if q["id"] not in done]
-    print(f"{skill}: {len(todo)} questions to answer {args.tries} times each, {len(done)} already done", flush=True)
+    print(f"{skill}: {len(todo)} questions to answer {times} times each, {len(done)} already done", flush=True)
     if not todo:
         return
     processor = AutoProcessor.from_pretrained(b.MODEL)
     model = LLM(model=b.MODEL, max_model_len=d.MAX_PROMPT + b.MAX_PIXELS // 1024 + TOKENS + 200,
                 gpu_memory_utilization=0.9, limit_mm_per_prompt={"image": 1}, seed=args.seed)
-    how = SamplingParams(n=args.tries, temperature=args.temperature, top_p=0.95, max_tokens=TOKENS, seed=args.seed)
+    how = SamplingParams(n=times, temperature=args.temperature, top_p=0.95, max_tokens=TOKENS, seed=args.seed)
     start, written = time.time(), 0
     with path.open("a", encoding="utf-8") as f:
         for at in range(0, len(todo), CHUNK):
@@ -233,7 +237,8 @@ def is_right(q, answer):
 
 
 def choose(q, answers, right):
-    """Which answers to learn from: up to PER_QUESTION different ones.
+    """Which answers to learn from: up to PER_QUESTION different ones, but only one if every try was right,
+    because an easy question has little to teach.
 
     With four options a wrong line of thought still ends on the right letter one time in four. So
     multiple choice only counts if at least half of the tries were right."""
@@ -241,7 +246,8 @@ def choose(q, answers, right):
     if q.get("choices") and len(good) * 2 < len(answers):
         return []
     good = list({a["text"].strip(): a for a in good}.values())
-    return sorted(good, key=lambda a: b.sha(q["id"] + a["text"]))[:PER_QUESTION]
+    most = 1 if all(right) else PER_QUESTION
+    return sorted(good, key=lambda a: b.sha(q["id"] + a["text"]))[:most]
 
 
 def pick(args):
@@ -259,24 +265,26 @@ def pick(args):
             right_of[sum(right)] += 1
             finished += sum(a["finished"] for a in r["answers"])
             for rank, a in enumerate(choose(q, r["answers"], right)):
-                kept.append((rank, b.sha(q["id"]), dict(
+                kept.append((all(right), rank, b.sha(q["id"]), dict(
                     id=f"{q['id']}-{rank}", question=q["id"], source=q["source"], prompt=q["prompt"],
                     target=a["text"].strip(), tokens=a["tokens"], **({"image": q["image"]} if q.get("image") else {}))))
         found = len(kept)
-        # one answer for every question comes first, then second ones, until there are enough
-        kept = [e for _, _, e in sorted(kept, key=lambda k: k[:2])][:EXAMPLES]
+        # questions it only sometimes gets right come first, then easy ones, until there are enough
+        easy = {e["question"] for always, _, _, e in kept if always}
+        kept = [e for *_, e in sorted(kept, key=lambda k: k[:3])][:EXAMPLES]
         write_rows(args.out / f"{skill}.jsonl", kept)
         lengths = sorted(e["tokens"] for e in kept) or [0]
         note(args.out, skill, answered=len(rows), tries=len(pairs), finished=finished,
              right_and_finished=sum(k * n for k, n in right_of.items()),
              questions_by_right_tries={str(k): right_of[k] for k in sorted(right_of)},
              usable_answers=found, examples=len(kept), example_questions=len({e["question"] for e in kept}),
+             from_easy_questions=sum(e["question"] in easy for e in kept),
              example_sources=dict(Counter(e["source"].split("/")[0] for e in kept).most_common()),
              answer_tokens=sum(lengths), median_tokens=lengths[len(lengths) // 2],
-             rules=dict(tries=args.tries, temperature=args.temperature, tokens=TOKENS, per_question=PER_QUESTION))
+             rules=dict(tries=max((len(r["answers"]) for r in rows), default=0), temperature=args.temperature, tokens=TOKENS, per_question=PER_QUESTION))
         print(f"{skill}: {len(rows)} questions, {finished}/{len(pairs)} answers finished, "
               f"{sum(k * n for k, n in right_of.items())} right. Kept {len(kept)} from "
-              f"{len({e['question'] for e in kept})} questions, median {lengths[len(lengths) // 2]} tokens", flush=True)
+              f"{len({e['question'] for e in kept})} questions, {sum(e['question'] in easy for e in kept)} of them easy, median {lengths[len(lengths) // 2]} tokens", flush=True)
 
 
 # ---------------------------------------------------------------- shared
@@ -301,7 +309,7 @@ def main(argv=None):
     p.add_argument("step", choices=("questions", "tries", "pick"))
     p.add_argument("only", nargs="*", metavar="skill", help="law, visual, code (default: all)")
     p.add_argument("--n", type=int, default=0, help="at most this many questions per skill")
-    p.add_argument("--tries", type=int, default=TRIES)
+    p.add_argument("--tries", type=int, help="default: " + ", ".join(f"{k} {v}" for k, v in TRIES.items()))
     p.add_argument("--temperature", type=float, default=0.7)
     p.add_argument("--workers", type=int, default=os.cpu_count() or 1)
     p.add_argument("--seed", type=int, default=0)

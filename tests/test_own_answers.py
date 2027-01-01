@@ -45,12 +45,13 @@ def test_open_answers_are_graded_by_value():
 
 @pytest.mark.parametrize("right, kept", [
     ((True, False, False, False), 0),             # could be a lucky guess
-    ((True, True, False, False), 2), ((True, True, True, True), 2)])
+    ((True, True, False, False), 2), ((True, True, True, False), 2),
+    ((True, True, True, True), 1)])               # easy, so it has little to teach
 def test_lucky_guesses_are_left_out(right, kept):
     answers = [answer(f"Way {k}.\n\nAnswer: B") for k in range(4)]
     picked = o.choose(LAW, answers, right)
     assert len(picked) == kept and all(right[answers.index(a)] for a in picked)
-    assert len(o.choose(dict(id="v", choices=None), answers, right)) == min(2, sum(right))
+    assert len(o.choose(dict(id="v", choices=None), answers, right)) == (1 if all(right) else min(2, sum(right)))
     assert len(o.choose(LAW, [answers[0]] * 4, (True,) * 4)) == 1     # the same answer only once
 
 
@@ -79,15 +80,17 @@ def test_picking(tmp_path):
     o.write_rows(tmp_path / "questions/code.jsonl", [q])
     o.write_rows(tmp_path / "tries/code.jsonl", [dict(id="code-0", answers=[answer(bad), answer(good)])])
     o.write_rows(tmp_path / "questions/law.jsonl", [LAW, dict(LAW, id="law-1")])
-    texts = [answer(f"Way {k}.\n\nAnswer: B") for k in range(3)] + [answer("No.\n\nAnswer: A")]
-    o.write_rows(tmp_path / "tries/law.jsonl", [dict(id=i, answers=texts) for i in ("law-0", "law-1")])
+    texts = [answer(f"Way {k}.\n\nAnswer: B") for k in range(3)]
+    o.write_rows(tmp_path / "tries/law.jsonl", [dict(id="law-0", answers=texts),
+                                                dict(id="law-1", answers=[*texts, answer("No.\n\nAnswer: A")])])
     o.main(["pick", "law", "code", "--out", str(tmp_path)])
     code, = b.read_rows(tmp_path / "code.jsonl")
     assert code["target"] == good and code["prompt"] == q["prompt"]
     law = b.read_rows(tmp_path / "law.jsonl")
-    assert [e["question"] for e in law[:2]] != [law[0]["question"]] * 2 and len(law) == 4
+    assert [e["question"] for e in law] == ["law-1", "law-1", "law-0"]      # the easy one last, and once
     facts = json.loads((tmp_path / "notes/law.json").read_text())
-    assert facts["right_and_finished"] == 6 and facts["examples"] == 4 and facts["example_questions"] == 2
+    assert facts["right_and_finished"] == 6 and facts["examples"] == 3 and facts["example_questions"] == 2
+    assert facts["from_easy_questions"] == 1
 
 
 def test_both_answers_to_a_question_stay_on_one_side(tmp_path):
