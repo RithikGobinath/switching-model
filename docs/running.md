@@ -131,6 +131,14 @@ touch results/logs/STOP
 
 The check took 10 minutes and cost $0.24 on December 31, 2026. From its speeds, step 4 should take about 2.5 hours and cost about $8 on A10 GPUs.
 
+To build training data from the model's own right answers and train on it, keeping the first results:
+
+```bash
+modal run scripts/modal_run.py::own_answers --n 40            # a trial, in its own folder
+modal run --detach scripts/modal_run.py::own_answers          # the real thing
+modal run --detach scripts/modal_run.py::practice --name own --data own
+```
+
 If something stops, run the same command again: finished parts are skipped. `modal billing summary` shows what it has cost.
 
 ## Reading the results

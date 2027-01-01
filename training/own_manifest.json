@@ -1,0 +1,144 @@
+{
+  "law": {
+    "questions": 2888,
+    "left_out": {
+      "already in as a German question": 68,
+      "shares wording with a benchmark": 1,
+      "an option or the answer is missing": 1
+    },
+    "question_sources": {
+      "mmmlu_de": 1763,
+      "barexam": 1125
+    },
+    "datasets": {
+      "openai/MMMLU": "325a01dc3e173cac1578df94120499aaca2e2504",
+      "cais/mmlu": "c30699e8356da336a370243923dbaf21066bb9fe",
+      "reglab/barexam_qa": "b7c245a7e4739f6c785faa2489e283c8daa449d1"
+    },
+    "answered": 2888,
+    "tries": 23104,
+    "finished": 21181,
+    "right_and_finished": 8458,
+    "questions_by_right_tries": {
+      "0": 551,
+      "1": 496,
+      "2": 410,
+      "3": 357,
+      "4": 313,
+      "5": 218,
+      "6": 222,
+      "7": 171,
+      "8": 150
+    },
+    "usable_answers": 1998,
+    "examples": 1998,
+    "example_questions": 1074,
+    "from_easy_questions": 150,
+    "example_sources": {
+      "mmmlu_de": 1254,
+      "barexam": 744
+    },
+    "answer_tokens": 978489,
+    "median_tokens": 431,
+    "rules": {
+      "tries": 8,
+      "temperature": 0.7,
+      "tokens": 2048,
+      "per_question": 2
+    }
+  },
+  "visual": {
+    "questions": 4000,
+    "left_out": {
+      "not maths": 3062,
+      "the solution and the answer key disagree": 2399,
+      "no single marked answer": 83,
+      "options out of order": 64,
+      "shares wording with a benchmark": 28,
+      "repeated": 28,
+      "picture matches a benchmark": 17,
+      "no picture, or an unsure answer": 6
+    },
+    "question_sources": {
+      "mmfinereason": 4000
+    },
+    "datasets": {
+      "OpenDataArena/MMFineReason-1.8M-Qwen3-VL-235B-Thinking": "7c93f724791d01246f5425e1182b14ec8d013847"
+    },
+    "answered": 4000,
+    "tries": 32000,
+    "finished": 20214,
+    "right_and_finished": 15697,
+    "questions_by_right_tries": {
+      "0": 1126,
+      "1": 357,
+      "2": 255,
+      "3": 212,
+      "4": 190,
+      "5": 197,
+      "6": 244,
+      "7": 367,
+      "8": 1052
+    },
+    "usable_answers": 4002,
+    "examples": 3000,
+    "example_questions": 1663,
+    "from_easy_questions": 50,
+    "example_sources": {
+      "mmfinereason": 3000
+    },
+    "answer_tokens": 2347686,
+    "median_tokens": 648,
+    "rules": {
+      "tries": 8,
+      "temperature": 0.7,
+      "tokens": 2048,
+      "per_question": 2
+    }
+  },
+  "code": {
+    "questions": 3500,
+    "left_out": {
+      "failed one of its own tests": 5792,
+      "not a function": 1196,
+      "function named like a benchmark one": 394,
+      "shares wording with a benchmark": 200,
+      "too few plain tests": 109,
+      "can't tell which function is tested": 50,
+      "repeated": 5,
+      "too long": 1
+    },
+    "question_sources": {
+      "opencodeinstruct": 3500
+    },
+    "datasets": {
+      "nvidia/OpenCodeInstruct": "8f3ba5bafe4d6e8db46082cf7ae6741bc370604d"
+    },
+    "answered": 3500,
+    "tries": 14000,
+    "finished": 13938,
+    "right_and_finished": 8884,
+    "questions_by_right_tries": {
+      "0": 513,
+      "1": 378,
+      "2": 520,
+      "3": 890,
+      "4": 1199
+    },
+    "usable_answers": 4395,
+    "examples": 3000,
+    "example_questions": 1788,
+    "from_easy_questions": 0,
+    "example_sources": {
+      "opencodeinstruct": 3000
+    },
+    "answer_tokens": 576419,
+    "median_tokens": 173,
+    "rules": {
+      "tries": 4,
+      "temperature": 0.7,
+      "tokens": 2048,
+      "per_question": 2
+    }
+  }
+}

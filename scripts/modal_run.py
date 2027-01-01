@@ -3,6 +3,9 @@
     modal run scripts/modal_run.py::check                 a few cents: sandbox, speed and memory
     modal run --detach scripts/modal_run.py::practice     trains all four adapters, then scores the
                                                           original and every adapter on practice questions
+    modal run scripts/modal_run.py::own_answers --n 40    a small trial of the next one
+    modal run --detach scripts/modal_run.py::own_answers  builds training data from the model's own right
+                                                          answers, see training/own_answers.py
 
 With --detach it carries on after you close the laptop. Everything is kept in a Modal volume called
 switching-model, and finished parts are skipped, so after a problem you can run the same command again.
@@ -12,6 +15,7 @@ Modal's December 2026 prices. Set a workspace budget in Modal as well, under Usa
 """
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -28,23 +32,32 @@ HERE = Path(__file__).resolve().parents[1]
 app = modal.App("switching-model")
 volume = modal.Volume.from_name("switching-model", create_if_missing=True, version=2)
 image = modal.Image.debian_slim(python_version="3.12").apt_install("bubblewrap")
+# vLLM writes many answers at once, far faster. Only for making training data: scores always come from
+# baseline.py, because answers differ slightly between the two
+engine = modal.Image.debian_slim(python_version="3.12").pip_install("vllm==0.36.0")
+
+
+def with_our_files(i):
+    return (i.env({"HF_HOME": f"{STORE}/hf", "PYTHONUNBUFFERED": "1", "HF_HUB_DISABLE_PROGRESS_BARS": "1"})
+            .add_local_file(HERE / "baseline.py", f"{REPO}/baseline.py")
+            .add_local_file(HERE / "baselines/v2/run.json", f"{REPO}/baselines/v2/run.json")
+            .add_local_dir(HERE / "training", f"{REPO}/training", ignore=["__pycache__"]))
+
+
 if modal.is_local():                                 # the files are already there on Modal's side
-    image = (image.pip_install_from_requirements(str(HERE / "requirements.txt"))
-             .env({"HF_HOME": f"{STORE}/hf", "PYTHONUNBUFFERED": "1", "HF_HUB_DISABLE_PROGRESS_BARS": "1"})
-             .add_local_file(HERE / "baseline.py", f"{REPO}/baseline.py")
-             .add_local_file(HERE / "baselines/v2/run.json", f"{REPO}/baselines/v2/run.json")
-             .add_local_dir(HERE / "training", f"{REPO}/training", ignore=["__pycache__"]))
+    image = with_our_files(image.pip_install_from_requirements(str(HERE / "requirements.txt")))
+    engine = with_our_files(engine)
 
 # The GPU jobs run code the model wrote. bubblewrap shuts it in, and the whole job is offline as well.
 gpu_job = dict(image=image, gpu=GPU, cpu=2.0, memory=16384, volumes={str(STORE): volume}, block_network=True)
 
 
-def run(name, *command):
+def run(name, *command, online=False):
     """Runs one of our scripts, showing its output and keeping a copy in the volume."""
     volume.reload()
     log = STORE / "logs" / f"{name}.log"
     log.parent.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, HF_HUB_OFFLINE="1", HF_DATASETS_OFFLINE="1")
+    env = dict(os.environ, **({} if online else {"HF_HUB_OFFLINE": "1", "HF_DATASETS_OFFLINE": "1"}))
     with log.open("a", encoding="utf-8") as f:
         f.write(f"== {' '.join(command)}\n")
         with subprocess.Popen(["python", *command], cwd=STORE, env=env, text=True, errors="replace",
@@ -58,16 +71,16 @@ def run(name, *command):
 
 
 @app.function(image=image, cpu=2.0, memory=8192, timeout=HOUR, volumes={str(STORE): volume})
-def prepare():
+def prepare(data="data"):
     """Downloads the model and the benchmarks once, so that the GPU jobs can run offline."""
     import sys
     sys.path.insert(0, str(REPO))
     import baseline
     from huggingface_hub import snapshot_download
     volume.reload()
-    missing = [f"data/{s}.jsonl" for s in ("law", "visual", "code") if not (STORE / f"data/{s}.jsonl").exists()]
+    missing = [f"{data}/{s}.jsonl" for s in ("law", "visual", "code") if not (STORE / data / f"{s}.jsonl").exists()]
     if missing:
-        raise SystemExit(f"Missing: {', '.join(missing)}. Run: modal volume put switching-model data data")
+        raise SystemExit(f"Missing: {', '.join(missing)}. Run: modal volume put switching-model {data} {data}")
     known = json.loads((REPO / "baselines/v2/run.json").read_text())["revision"]
     snapshot_download(baseline.MODEL)
     found = baseline.model_revision(baseline.MODEL)
@@ -79,35 +92,44 @@ def prepare():
 
 
 @app.function(timeout=3 * HOUR, max_containers=4, **gpu_job)
-def train(skill):
-    run(f"train-{skill}", f"{REPO}/training/train.py", skill)
-    record = json.loads((STORE / "adapters" / skill / "train.json").read_text())
+def train(skill, data, adapters):
+    run(f"{adapters}-train-{skill}", f"{REPO}/training/train.py", skill, "--data", data,
+        "--out", f"{adapters}/{skill}")
+    record = json.loads((STORE / adapters / skill / "train.json").read_text())
     if "after" not in record["held_back"]:
         raise RuntimeError(f"{skill} was stopped before it finished. Run the same command to carry on.")
     return skill, record["seconds"], record["held_back"]
 
 
 @app.function(timeout=2 * HOUR, max_containers=5, **gpu_job)
-def score(version):
-    adapter = () if version == "original" else ("--adapter", f"adapters/{version}")
-    run(f"score-{version}", f"{REPO}/baseline.py", "--split", "dev", "--n", "0", "--only", *BENCHES, *BATCH,
-        *adapter, "--out", f"results/practice/{version}")
-    return version, json.loads((STORE / "results/practice" / version / "summary.json").read_text())
+def score(version, adapters, results):
+    volume.reload()
+    first = STORE / "results/practice/original"
+    if version == "original" and first.exists() and not (STORE / results / version).exists():
+        shutil.copytree(first, STORE / results / version)      # the same model and settings: no need to repeat
+    adapter = () if version == "original" else ("--adapter", f"{adapters}/{version}")
+    run(f"{adapters}-score-{version}", f"{REPO}/baseline.py", "--split", "dev", "--n", "0", "--only", *BENCHES,
+        *BATCH, *adapter, "--out", f"{results}/{version}")
+    return version, json.loads((STORE / results / version / "summary.json").read_text())
 
 
 @app.function(image=image, timeout=8 * HOUR, volumes={str(STORE): volume})
-def practice():
-    """Trains everything side by side, then scores every version on the practice questions."""
-    prepare.remote()
+def practice(name: str = "", data: str = "data"):
+    """Trains everything side by side, then scores every version on the practice questions.
+
+    Each experiment after the first gets a name, so that nothing from an earlier one is replaced:
+    --name own --data own trains adapters-own/ on own/ and scores into results/practice-own/."""
+    adapters, results = (f"{x}-{name}" if name else x for x in ("adapters", "results/practice"))
+    prepare.remote(data)
     ready, failed = ["original"], []
-    for result in train.map(SKILLS, return_exceptions=True):
+    for result in train.starmap([(s, data, adapters) for s in SKILLS], return_exceptions=True):
         if isinstance(result, BaseException):
             failed.append(str(result))
             continue
         skill, seconds, held = result
         ready.append(skill)
         print(f"{skill}: trained in {seconds / 60:.0f} min. Held-back loss {held['before']} -> {held['after']}")
-    for result in score.map(ready, return_exceptions=True):
+    for result in score.starmap([(v, adapters, results) for v in ready], return_exceptions=True):
         if isinstance(result, BaseException):
             failed.append(str(result))
             continue
@@ -116,8 +138,40 @@ def practice():
     if failed:
         raise RuntimeError("Not everything finished:\n" + "\n".join(failed))
     print("All done. To get the results:\n"
-          "    modal volume get switching-model results/practice results\n"
-          "    python scripts/compare.py results/practice")
+          f"    modal volume get switching-model {results} results\n"
+          f"    python scripts/compare.py {results}")
+
+
+OWN = f"{REPO}/training/own_answers.py"
+
+
+@app.function(image=image, cpu=4.0, memory=16384, timeout=2 * HOUR, volumes={str(STORE): volume})
+def own_questions(skill, n, folder):
+    if n or not (STORE / folder / "questions" / f"{skill}.jsonl").exists():
+        run(f"{folder}-questions-{skill}", OWN, "questions", skill, "--n", str(n), "--out", folder, online=True)
+
+
+@app.function(timeout=3 * HOUR, max_containers=3, **{**gpu_job, "image": engine})
+def own_tries(skill, folder):
+    run(f"{folder}-tries-{skill}", OWN, "tries", skill, "--out", folder)
+
+
+@app.function(image=image, cpu=8.0, memory=16384, timeout=HOUR, volumes={str(STORE): volume}, block_network=True)
+def own_pick(skill, folder):
+    run(f"{folder}-pick-{skill}", OWN, "pick", skill, "--out", folder)
+
+
+@app.function(image=image, timeout=8 * HOUR, volumes={str(STORE): volume})
+def own_answers(n: int = 0):
+    """Questions, tries and picking for all three skills side by side. A trial goes to its own folder."""
+    folder = f"own-trial-{n}" if n else "own"
+    failed = []
+    for step in (own_questions, own_tries, own_pick):
+        jobs = [(s, n, folder) if step is own_questions else (s, folder) for s in ("law", "visual", "code")]
+        failed += [str(r) for r in step.starmap(jobs, return_exceptions=True) if isinstance(r, BaseException)]
+        if failed:
+            raise RuntimeError("Not everything finished:\n" + "\n".join(failed))
+    print(f"All done. To get it:  modal volume get switching-model {folder} .")
 
 
 @app.function(timeout=HOUR // 2, **gpu_job)
@@ -127,6 +181,13 @@ def check_gpu():
     run("check", f"{REPO}/training/train.py", "shared", "--trial")
     run("check", f"{REPO}/baseline.py", "--split", "dev", "--n", "48", "--only", *BENCHES, *BATCH,
         "--out", f"results/check-{GPU}")
+
+
+@app.function(timeout=HOUR // 2, **gpu_job)
+def time_training(data: str = "own"):
+    """How long training would take on some data. Saves nothing."""
+    for skill in SKILLS:
+        run(f"{data}-time-{skill}", f"{REPO}/training/train.py", skill, "--trial", "--data", data)
 
 
 @app.local_entrypoint()
