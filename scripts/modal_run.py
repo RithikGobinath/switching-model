@@ -6,6 +6,7 @@
     modal run scripts/modal_run.py::own_answers --n 40    a small trial of the next one
     modal run --detach scripts/modal_run.py::own_answers  builds training data from the model's own right
                                                           answers, see training/own_answers.py
+    modal run --detach scripts/modal_run.py::teachers     asks two bigger models our practice questions
 
 With --detach it carries on after you close the laptop. Everything is kept in a Modal volume called
 switching-model, and finished parts are skipped, so after a problem you can run the same command again.
@@ -41,6 +42,7 @@ def with_our_files(i):
     return (i.env({"HF_HOME": f"{STORE}/hf", "PYTHONUNBUFFERED": "1", "HF_HUB_DISABLE_PROGRESS_BARS": "1"})
             .add_local_file(HERE / "baseline.py", f"{REPO}/baseline.py")
             .add_local_file(HERE / "baselines/v2/run.json", f"{REPO}/baselines/v2/run.json")
+            .add_local_file(HERE / "scripts/compare.py", f"{REPO}/scripts/compare.py")
             .add_local_dir(HERE / "training", f"{REPO}/training", ignore=["__pycache__"]))
 
 
@@ -172,6 +174,39 @@ def own_answers(n: int = 0):
         if failed:
             raise RuntimeError("Not everything finished:\n" + "\n".join(failed))
     print(f"All done. To get it:  modal volume get switching-model {folder} .")
+
+
+TEACHERS = f"{REPO}/training/teachers.py"
+
+
+@app.function(image=image, cpu=2.0, memory=8192, timeout=HOUR, volumes={str(STORE): volume})
+def teacher_download(model):
+    from huggingface_hub import snapshot_download
+    volume.reload()
+    snapshot_download(f"Qwen/{model}")
+    volume.commit()
+
+
+@app.function(timeout=HOUR, max_containers=3, **{**gpu_job, "image": engine})
+def teacher_answers(model):
+    run(f"teachers-{model}", TEACHERS, "answer", model)
+
+
+@app.function(image=image, cpu=8.0, memory=16384, timeout=HOUR, volumes={str(STORE): volume}, block_network=True)
+def teacher_marks():
+    run("teachers-mark", TEACHERS, "mark")
+
+
+@app.function(image=image, timeout=2 * HOUR, volumes={str(STORE): volume})
+def teachers():
+    """Is a bigger model of the same family worth learning from? No training."""
+    models = {"Qwen3.5-2B": GPU, "Qwen3.5-4B": GPU, "Qwen3.5-9B": "L40S"}     # 9B doesn't fit on an A10 with room to work
+    list(teacher_download.map(models))
+    jobs = [teacher_answers.with_options(gpu=gpu).spawn(model) for model, gpu in models.items()]
+    for job in jobs:
+        job.get()
+    teacher_marks.remote()
+    print("All done. To get it:  modal volume get switching-model results/teachers results")
 
 
 @app.function(timeout=HOUR // 2, **gpu_job)
