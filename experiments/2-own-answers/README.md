@@ -35,6 +35,8 @@ Switching, if it always picked the right specialist:
 
 The model only ever saw good answers. It was never shown what to avoid. The same tries also gave us its wrong and unfinished answers to the same questions, which went unused. Training on pairs (prefer this right, finished answer over that wrong or endless one) shows the difference directly.
 
+**Update, the same evening:** published results don't support that idea well, so the third try learns from a bigger model instead. See [what published work says](../../docs/research.md).
+
 This was the second of at most three tries per adapter.
 
 [`comparison.json`](comparison.json) has the exact numbers.

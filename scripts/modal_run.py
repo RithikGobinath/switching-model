@@ -6,6 +6,7 @@
     modal run scripts/modal_run.py::own_answers --n 40    a small trial of the next one
     modal run --detach scripts/modal_run.py::own_answers  builds training data from the model's own right
                                                           answers, see training/own_answers.py
+    modal run --detach scripts/modal_run.py::teachers     asks two bigger models our practice questions
 
 With --detach it carries on after you close the laptop. Everything is kept in a Modal volume called
 switching-model, and finished parts are skipped, so after a problem you can run the same command again.
@@ -35,18 +36,20 @@ image = modal.Image.debian_slim(python_version="3.12").apt_install("bubblewrap")
 # vLLM writes many answers at once, far faster. Only for making training data: scores always come from
 # baseline.py, because answers differ slightly between the two
 engine = modal.Image.debian_slim(python_version="3.12").pip_install("vllm==0.36.0")
+engine_with_datasets = engine.pip_install("datasets==5.2.0")      # the same version as requirements.txt
 
 
 def with_our_files(i):
     return (i.env({"HF_HOME": f"{STORE}/hf", "PYTHONUNBUFFERED": "1", "HF_HUB_DISABLE_PROGRESS_BARS": "1"})
             .add_local_file(HERE / "baseline.py", f"{REPO}/baseline.py")
             .add_local_file(HERE / "baselines/v2/run.json", f"{REPO}/baselines/v2/run.json")
+            .add_local_file(HERE / "scripts/compare.py", f"{REPO}/scripts/compare.py")
             .add_local_dir(HERE / "training", f"{REPO}/training", ignore=["__pycache__"]))
 
 
 if modal.is_local():                                 # the files are already there on Modal's side
     image = with_our_files(image.pip_install_from_requirements(str(HERE / "requirements.txt")))
-    engine = with_our_files(engine)
+    engine, engine_with_datasets = with_our_files(engine), with_our_files(engine_with_datasets)
 
 # The GPU jobs run code the model wrote. bubblewrap shuts it in, and the whole job is offline as well.
 gpu_job = dict(image=image, gpu=GPU, cpu=2.0, memory=16384, volumes={str(STORE): volume}, block_network=True)
@@ -172,6 +175,39 @@ def own_answers(n: int = 0):
         if failed:
             raise RuntimeError("Not everything finished:\n" + "\n".join(failed))
     print(f"All done. To get it:  modal volume get switching-model {folder} .")
+
+
+TEACHERS = f"{REPO}/training/teachers.py"
+
+
+@app.function(image=image, cpu=2.0, memory=8192, timeout=HOUR, volumes={str(STORE): volume})
+def teacher_download(model):
+    from huggingface_hub import snapshot_download
+    volume.reload()
+    snapshot_download(f"Qwen/{model}")
+    volume.commit()
+
+
+@app.function(timeout=HOUR, max_containers=3, **{**gpu_job, "image": engine_with_datasets})
+def teacher_answers(model):
+    run(f"teachers-{model}", TEACHERS, "answer", model)
+
+
+@app.function(image=image, cpu=8.0, memory=16384, timeout=HOUR, volumes={str(STORE): volume}, block_network=True)
+def teacher_marks():
+    run("teachers-mark", TEACHERS, "mark")
+
+
+@app.function(image=image, timeout=2 * HOUR, volumes={str(STORE): volume})
+def teachers():
+    """Is a bigger model of the same family worth learning from? No training."""
+    models = {"Qwen3.5-2B": GPU, "Qwen3.5-4B": GPU, "Qwen3.5-9B": "L40S"}     # 9B doesn't fit on an A10 with room to work
+    list(teacher_download.map(models))
+    jobs = [teacher_answers.with_options(gpu=gpu).spawn(model) for model, gpu in models.items()]
+    for job in jobs:
+        job.get()
+    teacher_marks.remote()
+    print("All done. To get it:  modal volume get switching-model results/teachers results")
 
 
 @app.function(timeout=HOUR // 2, **gpu_job)

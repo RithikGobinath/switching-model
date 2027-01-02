@@ -17,7 +17,7 @@
 </p>
 
 > [!NOTE]
-> **This is an experiment in progress.** The first adapters made the model **worse** at law and visual questions. The second ones fixed that, but [didn't clearly improve anything](experiments/2-own-answers/README.md). Nothing here shows that switching helps yet.
+> **This is an experiment in progress.** The first adapters made the model **worse** at law and visual questions. The second ones fixed that, but [didn't clearly improve anything](experiments/2-own-answers/README.md). Nothing here shows that switching helps yet. The third try follows [published work](docs/research.md).
 
 ## The idea
 
@@ -107,7 +107,7 @@ You can stop with Ctrl+C and run the same command to carry on. Setup from scratc
 | [`scripts/`](scripts) | Runners for overnight and for rented GPUs, and tools for comparing versions and re-grading saved answers |
 | [`tests/`](tests/test_baseline.py) | Tests for grading, the sandbox, batching, training data and training |
 | [`training/`](docs/training.md) | Builds the training data and trains the adapters |
-| [`docs/`](docs/running.md) | Guides for [running](docs/running.md) and [training](docs/training.md) |
+| [`docs/`](docs/running.md) | Guides for [running](docs/running.md) and [training](docs/training.md), and [what published work says](docs/research.md) |
 
 ## Related work
 
