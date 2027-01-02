@@ -7,6 +7,7 @@
     modal run --detach scripts/modal_run.py::own_answers  builds training data from the model's own right
                                                           answers, see training/own_answers.py
     modal run --detach scripts/modal_run.py::teachers     asks two bigger models our practice questions
+    modal run --detach scripts/modal_run.py::teacher_data builds training data from a bigger model's answers
 
 With --detach it carries on after you close the laptop. Everything is kept in a Modal volume called
 switching-model, and finished parts are skipped, so after a problem you can run the same command again.
@@ -155,13 +156,13 @@ def own_questions(skill, n, folder):
 
 
 @app.function(timeout=3 * HOUR, max_containers=3, **{**gpu_job, "image": engine})
-def own_tries(skill, folder):
-    run(f"{folder}-tries-{skill}", OWN, "tries", skill, "--out", folder)
+def own_tries(skill, folder, *more):
+    run(f"{folder}-tries-{skill}", OWN, "tries", skill, "--out", folder, *more)
 
 
 @app.function(image=image, cpu=8.0, memory=16384, timeout=HOUR, volumes={str(STORE): volume}, block_network=True)
-def own_pick(skill, folder):
-    run(f"{folder}-pick-{skill}", OWN, "pick", skill, "--out", folder)
+def own_pick(skill, folder, *more):
+    run(f"{folder}-pick-{skill}", OWN, "pick", skill, "--out", folder, *more)
 
 
 @app.function(image=image, timeout=8 * HOUR, volumes={str(STORE): volume})
@@ -208,6 +209,39 @@ def teachers():
         job.get()
     teacher_marks.remote()
     print("All done. To get it:  modal volume get switching-model results/teachers results")
+
+
+@app.function(image=image, cpu=2.0, memory=8192, timeout=HOUR, volumes={str(STORE): volume})
+def same_questions(old, new):
+    """The same questions and pictures in a new folder, already checked against every benchmark."""
+    volume.reload()
+    for part in ("questions", "pictures", "notes"):
+        if not (STORE / new / part).exists():
+            shutil.copytree(STORE / old / part, STORE / new / part)
+    volume.commit()
+
+
+@app.function(image=image, timeout=8 * HOUR, volumes={str(STORE): volume})
+def teacher_data(n: int = 0, gpu: str = "L40S"):
+    """Qwen3.5-4B answers the questions in own/. Right, finished answers go to teacher/.
+
+    With --n only the first n questions per skill. Running it again without --n carries on from there."""
+    who = ("--model", "Qwen/Qwen3.5-4B")
+    same_questions.remote("own", "teacher")
+    ask = own_tries.with_options(gpu=gpu, timeout=6 * HOUR)
+    # It gets fewer law questions right, so they get more tries. Chance alone would get 3 of 4 right about
+    # as often as 2 of 2, so this is no easier on lucky guesses
+    tries = dict(law=4, visual=2, code=2)
+    picks = dict(law=("--per-question", "2", "--agree", "0.75"), visual=("--per-question", "1", "--agree", "1"),
+                 code=("--per-question", "1", "--agree", "1"))
+    failed = []
+    for step in (ask, own_pick):
+        jobs = [(s, "teacher", *who, *(("--tries", str(tries[s]), "--n", str(n)) if step is ask else picks[s]))
+                for s in tries]
+        failed += [str(r) for r in step.starmap(jobs, return_exceptions=True) if isinstance(r, BaseException)]
+        if failed:
+            raise RuntimeError("Not everything finished:\n" + "\n".join(failed))
+    print("All done. To get it:  modal volume get switching-model teacher .")
 
 
 @app.function(timeout=HOUR // 2, **gpu_job)

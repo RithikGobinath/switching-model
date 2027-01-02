@@ -9,6 +9,9 @@ Why: the first adapters copied the short style of answers written by others, and
 model learns only from working it did itself, in the exact format the benchmarks ask for.
 See experiments/1-first-training.
 
+The third training learns from a bigger model instead: --model names who answers. Its answers are picked
+more strictly, with --per-question 1 --agree 1. See docs/research.md.
+
 Questions come from the sources below and never from our benchmarks: see Benchmarks in prepare_data.py.
 
     law     bar exam questions in English, and MMLU's law questions in professional German translation
@@ -37,6 +40,7 @@ QUESTIONS = dict(law=0, visual=4000, code=3500)     # 0 means all there are
 TRIES = dict(law=8, visual=8, code=4)               # more where the model is right less often
 TOKENS = 2048               # the benchmarks' own limit: an answer has to fit in it to be kept
 PER_QUESTION = 2            # most answers kept for one question
+AGREE = 0.5                 # share of tries that must be right for multiple choice to count
 EXAMPLES = 3000             # most examples per skill, as in the first training
 CHUNK = 256                 # questions answered between saves
 
@@ -197,8 +201,8 @@ def tries(args):
     print(f"{skill}: {len(todo)} questions to answer {times} times each, {len(done)} already done", flush=True)
     if not todo:
         return
-    processor = AutoProcessor.from_pretrained(b.MODEL)
-    model = LLM(model=b.MODEL, max_model_len=d.MAX_PROMPT + b.MAX_PIXELS // 1024 + TOKENS + 200,
+    processor = AutoProcessor.from_pretrained(args.model)
+    model = LLM(model=args.model, max_model_len=d.MAX_PROMPT + b.MAX_PIXELS // 1024 + TOKENS + 200,
                 gpu_memory_utilization=0.9, limit_mm_per_prompt={"image": 1}, seed=args.seed)
     how = SamplingParams(n=times, temperature=args.temperature, top_p=0.95, max_tokens=TOKENS, seed=args.seed)
     start, written = time.time(), 0
@@ -236,17 +240,17 @@ def is_right(q, answer):
     return b.grade_text("", q, text)[1]
 
 
-def choose(q, answers, right):
-    """Which answers to learn from: up to PER_QUESTION different ones, but only one if every try was right,
+def choose(q, answers, right, most=PER_QUESTION, agree=AGREE):
+    """Which answers to learn from: up to `most` different ones, but only one if every try was right,
     because an easy question has little to teach.
 
     With four options a wrong line of thought still ends on the right letter one time in four. So
-    multiple choice only counts if at least half of the tries were right."""
+    multiple choice only counts if enough of the tries were right: `agree` is the smallest share."""
     good = [a for a, ok in zip(answers, right) if ok]
-    if q.get("choices") and len(good) * 2 < len(answers):
+    if q.get("choices") and len(good) < agree * len(answers):
         return []
     good = list({a["text"].strip(): a for a in good}.values())
-    most = 1 if all(right) else PER_QUESTION
+    most = 1 if all(right) else most
     return sorted(good, key=lambda a: b.sha(q["id"] + a["text"]))[:most]
 
 
@@ -264,7 +268,7 @@ def pick(args):
             q, right = asked[r["id"]], [next(marks) for _ in r["answers"]]
             right_of[sum(right)] += 1
             finished += sum(a["finished"] for a in r["answers"])
-            for rank, a in enumerate(choose(q, r["answers"], right)):
+            for rank, a in enumerate(choose(q, r["answers"], right, args.per_question, args.agree)):
                 kept.append((all(right), rank, b.sha(q["id"]), dict(
                     id=f"{q['id']}-{rank}", question=q["id"], source=q["source"], prompt=q["prompt"],
                     target=a["text"].strip(), tokens=a["tokens"], **({"image": q["image"]} if q.get("image") else {}))))
@@ -281,7 +285,8 @@ def pick(args):
              from_easy_questions=sum(e["question"] in easy for e in kept),
              example_sources=dict(Counter(e["source"].split("/")[0] for e in kept).most_common()),
              answer_tokens=sum(lengths), median_tokens=lengths[len(lengths) // 2],
-             rules=dict(tries=max((len(r["answers"]) for r in rows), default=0), temperature=args.temperature, tokens=TOKENS, per_question=PER_QUESTION))
+             rules=dict(model=args.model, tries=max((len(r["answers"]) for r in rows), default=0),
+                        temperature=args.temperature, tokens=TOKENS, per_question=args.per_question, agree=args.agree))
         print(f"{skill}: {len(rows)} questions, {finished}/{len(pairs)} answers finished, "
               f"{sum(k * n for k, n in right_of.items())} right. Kept {len(kept)} from "
               f"{len({e['question'] for e in kept})} questions, {sum(e['question'] in easy for e in kept)} of them easy, median {lengths[len(lengths) // 2]} tokens", flush=True)
@@ -310,6 +315,10 @@ def main(argv=None):
     p.add_argument("only", nargs="*", metavar="skill", help="law, visual, code (default: all)")
     p.add_argument("--n", type=int, default=0, help="at most this many questions per skill")
     p.add_argument("--tries", type=int, help="default: " + ", ".join(f"{k} {v}" for k, v in TRIES.items()))
+    p.add_argument("--model", default=b.MODEL, help="who answers (default: the original model)")
+    p.add_argument("--per-question", type=int, default=PER_QUESTION, help="most answers kept for one question")
+    p.add_argument("--agree", type=float, default=AGREE,
+                   help="share of tries that must be right for a multiple choice question to count")
     p.add_argument("--temperature", type=float, default=0.7)
     p.add_argument("--workers", type=int, default=os.cpu_count() or 1)
     p.add_argument("--seed", type=int, default=0)

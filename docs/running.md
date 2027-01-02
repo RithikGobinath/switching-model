@@ -139,6 +139,15 @@ modal run --detach scripts/modal_run.py::own_answers          # the real thing
 modal run --detach scripts/modal_run.py::practice --name own --data own
 ```
 
+To build it from a bigger model's answers to the same questions instead (this needs the `own` folder from above):
+
+```bash
+modal run --detach scripts/modal_run.py::teachers             # are the bigger models better, and do they finish?
+modal run --detach scripts/modal_run.py::teacher_data --n 256 # a trial. The real thing carries on from it
+modal run --detach scripts/modal_run.py::teacher_data
+modal run --detach scripts/modal_run.py::practice --name teacher --data teacher
+```
+
 If something stops, run the same command again: finished parts are skipped. `modal billing summary` shows what it has cost.
 
 ## Reading the results

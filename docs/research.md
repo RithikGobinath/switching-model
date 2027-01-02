@@ -83,8 +83,8 @@ Two things follow:
 
 **Learn from the 4B model's right, finished answers.**
 
-1. The 4B model answers the training questions we already have, twice each. They've been checked against all of our benchmarks.
-2. Only answers that are right, finished and in the benchmark's format are kept, at most one per question. Multiple choice counts only if both answers were right, so lucky guesses stay out.
+1. The 4B model answers the training questions we already have, twice each, or four times for law. They've been checked against all of our benchmarks.
+2. Only answers that are right, finished and in the benchmark's format are kept, at most one per question, or two for law. Multiple choice counts only if both answers were right, or three of four for law, so that lucky guesses stay out. (Law got more tries after a trial showed that only a third of its questions gave a usable answer.)
 3. The three specialists and the shared adapter train on the same examples, with the same settings as before. Only the data changes.
 4. They're scored on practice questions. This is the last of three tries.
 
