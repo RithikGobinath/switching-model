@@ -229,9 +229,15 @@ def teacher_data(n: int = 0, gpu: str = "L40S"):
     who = ("--model", "Qwen/Qwen3.5-4B")
     same_questions.remote("own", "teacher")
     ask = own_tries.with_options(gpu=gpu, timeout=6 * HOUR)
+    # It gets fewer law questions right, so they get more tries. Chance alone would get 3 of 4 right about
+    # as often as 2 of 2, so this is no easier on lucky guesses
+    tries = dict(law=4, visual=2, code=2)
+    picks = dict(law=("--per-question", "2", "--agree", "0.75"), visual=("--per-question", "1", "--agree", "1"),
+                 code=("--per-question", "1", "--agree", "1"))
     failed = []
-    for step, more in ((ask, (*who, "--tries", "2", "--n", str(n))), (own_pick, (*who, "--per-question", "1", "--agree", "1"))):
-        jobs = [(s, "teacher", *more) for s in ("law", "visual", "code")]
+    for step in (ask, own_pick):
+        jobs = [(s, "teacher", *who, *(("--tries", str(tries[s]), "--n", str(n)) if step is ask else picks[s]))
+                for s in tries]
         failed += [str(r) for r in step.starmap(jobs, return_exceptions=True) if isinstance(r, BaseException)]
         if failed:
             raise RuntimeError("Not everything finished:\n" + "\n".join(failed))
