@@ -34,6 +34,7 @@ def answer(args):
     from transformers import AutoProcessor
     from vllm import LLM, SamplingParams
     name = f"Qwen/{args.model}"
+    questions = {bench: practice_questions(bench) for bench in b.BENCHES}     # before the slow part
     processor = AutoProcessor.from_pretrained(name)
     model = LLM(model=name, max_model_len=8192, gpu_memory_utilization=0.92, limit_mm_per_prompt={"image": 1}, seed=0)
     letters = [processor.tokenizer.encode(f" {l}", add_special_tokens=False)[-1] for l in "ABCDE"]
@@ -41,7 +42,7 @@ def answer(args):
         path = args.out / args.model / f"{bench}.jsonl"
         if path.exists():
             continue
-        items = practice_questions(bench)
+        items = questions[bench]
         images = [b.shrink(i["image"]()) if i["image"] else None for i in items]
         prompts = [b.Answer(processor, i).prompt for i in items]
 

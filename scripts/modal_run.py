@@ -36,6 +36,7 @@ image = modal.Image.debian_slim(python_version="3.12").apt_install("bubblewrap")
 # vLLM writes many answers at once, far faster. Only for making training data: scores always come from
 # baseline.py, because answers differ slightly between the two
 engine = modal.Image.debian_slim(python_version="3.12").pip_install("vllm==0.36.0")
+engine_with_datasets = engine.pip_install("datasets==5.2.0")      # the same version as requirements.txt
 
 
 def with_our_files(i):
@@ -48,7 +49,7 @@ def with_our_files(i):
 
 if modal.is_local():                                 # the files are already there on Modal's side
     image = with_our_files(image.pip_install_from_requirements(str(HERE / "requirements.txt")))
-    engine = with_our_files(engine)
+    engine, engine_with_datasets = with_our_files(engine), with_our_files(engine_with_datasets)
 
 # The GPU jobs run code the model wrote. bubblewrap shuts it in, and the whole job is offline as well.
 gpu_job = dict(image=image, gpu=GPU, cpu=2.0, memory=16384, volumes={str(STORE): volume}, block_network=True)
@@ -187,7 +188,7 @@ def teacher_download(model):
     volume.commit()
 
 
-@app.function(timeout=HOUR, max_containers=3, **{**gpu_job, "image": engine})
+@app.function(timeout=HOUR, max_containers=3, **{**gpu_job, "image": engine_with_datasets})
 def teacher_answers(model):
     run(f"teachers-{model}", TEACHERS, "answer", model)
 
