@@ -6,6 +6,7 @@ __pycache__/
 results/
 data/
 /own*/
+/teacher/
 adapters*/
 
 # never commit keys

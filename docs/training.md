@@ -2,7 +2,7 @@
 
 Four adapters get trained: one specialist each for law, visual reasoning and coding, and one **shared** adapter, the fair rival. The original model's weights never change.
 
-**Status: two of at most three tries done. The [first](../experiments/1-first-training/README.md) made law and visual worse. The [second](../experiments/2-own-answers/README.md) fixed that, but didn't clearly improve anything. The plan for the third comes from [published work](research.md).**
+**Status: two of at most three tries done. The [first](../experiments/1-first-training/README.md) made law and visual worse. The [second](../experiments/2-own-answers/README.md) fixed that, but didn't clearly improve anything. The third is [ready to train](#the-third-set-of-training-data-a-bigger-models-right-answers), planned from [published work](research.md).**
 
 | Adapter | Examples | Time to train | Most memory |
 |---|---|---|---|
@@ -19,6 +19,33 @@ These are for the first training, estimated from a trial on an RTX 5060 Laptop. 
 - **Same examples.** The shared adapter sees everything the three specialists see, once each.
 - **Same test.** All of them are scored with `baseline.py`, with the same prompts and settings as the [baseline](../baselines/README.md).
 - **Settings are chosen on practice questions,** never on test questions, with the same number of tries for each adapter.
+
+## The third set of training data: a bigger model's right answers
+
+Learning from its own answers taught the model little it didn't already do. Published work and a check on our practice questions both pointed to [learning from a bigger model](research.md#our-plan) instead. So Qwen3.5-4B answered the same questions as in the second set, using the same script:
+
+1. It answers each question twice, or four times for law, where fewer of its answers are right.
+2. An answer is kept only if it's right, finished within 2,048 tokens, and ends the way the benchmark asks for. Coding answers have to pass all of the problem's tests.
+3. At most one answer is kept per question, or two for law.
+4. Multiple choice counts only if both tries were right, or three of four for law. By luck alone, either happens about one time in twenty.
+
+What it produced on January 1, 2027, with the details in [`teacher_manifest.json`](../training/teacher_manifest.json):
+
+| Skill | Questions tried | Answers right and finished | Examples kept | Median answer |
+|---|---|---|---|---|
+| Law | 2,888 | 52% | 1,724, from 1,273 questions | 497 tokens |
+| Visual | 4,000 | 64% | 2,699, one per question | 344 tokens |
+| Coding | 3,500 | 75% | 3,000, one per question | 128 tokens |
+
+Against the second set:
+
+- **More different questions:** 1,273 instead of 1,074 for law, 2,699 instead of 1,663 for visual, and 3,000 instead of 1,788 for coding.
+- **Shorter picture answers,** with a median of 344 tokens instead of 648. Words like "wait" and "actually" show up in 34% of them instead of 54%. That matters, because our model often second-guesses itself until it runs out of room.
+- **Some questions have little left to teach.** Our 2B model already got 39% of the visual questions right in all 8 of its own tries, and 11% of the law ones. It got about half of the visual ones and 80% of the law ones right only some of the time, and 9% of each never. We didn't count this for coding.
+
+**The law examples are still the weakest.** Only the final letter is checked, and some of the working is wrong. One example we read explains a US evidence question with German procedure law, and still picks the right letter.
+
+It took an hour and cost $5.06, including a trial.
 
 ## The second set of training data: the model's own right answers
 
@@ -76,7 +103,7 @@ This can't catch a question that was reworded or translated. The law data is the
 
 ## Steps
 
-These rebuild the first training. For the second set of data, see [running it on rented GPUs](running.md#running-it-on-rented-gpus).
+These rebuild the first training. For the second and third sets of data, see [running it on rented GPUs](running.md#running-it-on-rented-gpus).
 
 ```bash
 source venv/bin/activate
