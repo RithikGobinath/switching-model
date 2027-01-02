@@ -55,6 +55,14 @@ def test_lucky_guesses_are_left_out(right, kept):
     assert len(o.choose(LAW, [answers[0]] * 4, (True,) * 4)) == 1     # the same answer only once
 
 
+def test_a_bigger_model_is_picked_more_strictly():
+    answers = [answer(f"Way {k}.\n\nAnswer: B") for k in range(2)]
+    strict = dict(most=1, agree=1)
+    assert len(o.choose(LAW, answers, (True, True), **strict)) == 1
+    assert o.choose(LAW, answers, (True, False), **strict) == []                       # could be a lucky guess
+    assert o.choose(dict(id="v", choices=None), answers, (False, True), **strict) == [answers[1]]
+
+
 TESTS = ["\nassert inc(1) == 2\n", "assert inc(2) == 3", "assert inc(-1) == 0", "assert inc(0) == 1"]
 CODE_ROW = dict(input="Add one.", average_test_score="1.0", unit_tests=json.dumps(TESTS),
                 output="```python\ndef helper(x):\n    return x\n\ndef inc(x):\n    return helper(x) + 1\n```")
