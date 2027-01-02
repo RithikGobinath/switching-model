@@ -17,7 +17,7 @@
 </p>
 
 > [!NOTE]
-> **This is an experiment in progress.** The first adapters made the model **worse** at law and visual questions, because they learned to give short answers instead of working things out. Nothing here shows that switching helps yet. [See what happened.](experiments/1-first-training/README.md)
+> **This is an experiment in progress.** The first adapters made the model **worse** at law and visual questions. The second ones fixed that, but [didn't clearly improve anything](experiments/2-own-answers/README.md). Nothing here shows that switching helps yet.
 
 ## The idea
 
@@ -33,8 +33,8 @@ Switching only counts as a success if it beats two rivals on public benchmarks:
 | Step | Status |
 |---|---|
 | **1. Baseline:** score the original model | 🟢 Done |
-| **2. Specialists:** train one adapter per skill | 🟡 First try failed, second one planned. [What happened](experiments/1-first-training/README.md) |
-| **3. Shared adapter:** train the fair rival | 🟡 Trained alongside the specialists, with the same problem |
+| **2. Specialists:** train one adapter per skill | 🟡 No clear gain after two of three tries: [first](experiments/1-first-training/README.md), [second](experiments/2-own-answers/README.md) |
+| **3. Shared adapter:** train the fair rival | 🟡 Trained alongside the specialists, and about as good |
 | **4. Switching:** let the model choose, then compare all versions | ⚪ Planned |
 | **Later:** a bigger model, real GitHub bug fixing (SWE-bench), and small updates while it works | ⚪ Planned |
 
@@ -103,7 +103,7 @@ You can stop with Ctrl+C and run the same command to carry on. Setup from scratc
 |---|---|
 | [`baseline.py`](baseline.py) | Loads the benchmarks, runs the model, grades the answers and reports scores |
 | [`baselines/`](baselines/README.md) | Past scores, their known problems, and how settings were chosen |
-| [`experiments/`](experiments/1-first-training/README.md) | What was tried, and what happened |
+| [`experiments/`](experiments) | What was tried, and what happened |
 | [`scripts/`](scripts) | Runners for overnight and for rented GPUs, and tools for comparing versions and re-grading saved answers |
 | [`tests/`](tests/test_baseline.py) | Tests for grading, the sandbox, batching, training data and training |
 | [`training/`](docs/training.md) | Builds the training data and trains the adapters |

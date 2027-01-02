@@ -2,7 +2,7 @@
 
 Four adapters get trained: one specialist each for law, visual reasoning and coding, and one **shared** adapter, the fair rival. The original model's weights never change.
 
-**Status: the first training made law and visual worse. [What happened, and what changes next.](../experiments/1-first-training/README.md)**
+**Status: two of at most three tries done. The [first](../experiments/1-first-training/README.md) made law and visual worse. The [second](../experiments/2-own-answers/README.md) fixed that, but didn't clearly improve anything.**
 
 | Adapter | Examples | Time to train | Most memory |
 |---|---|---|---|
