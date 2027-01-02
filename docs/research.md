@@ -97,7 +97,7 @@ Two things follow:
 - The law training questions aren't about Swiss law, so a specialist can learn to reason better but not the rules.
 - Everything learned from one teacher may look alike. That would help the shared adapter as much as the specialists.
 
-If coding gains but law and visual don't, the next things to try are word-by-word marking for coding, where the 4B model finishes 98% of its answers, and looking up the law.
+If this isn't enough, the next things to try are word-by-word marking for coding, where the 4B model finishes 98% of its answers, and looking up the law.
 
 ## Coverage
 
