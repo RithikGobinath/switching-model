@@ -1,0 +1,89 @@
+{
+  "law": {
+    "Qwen3.5-2B": {
+      "questions": 317,
+      "right": 34.7,
+      "finished": 67.5,
+      "right_and_finished": 24.9,
+      "gained": 0,
+      "lost": 0,
+      "points": 0.0
+    },
+    "Qwen3.5-4B": {
+      "questions": 317,
+      "right": 51.7,
+      "finished": 75.4,
+      "right_and_finished": 41.0,
+      "gained": 99,
+      "lost": 45,
+      "points": 17.0
+    },
+    "Qwen3.5-9B": {
+      "questions": 317,
+      "right": 50.8,
+      "finished": 69.7,
+      "right_and_finished": 40.7,
+      "gained": 96,
+      "lost": 45,
+      "points": 16.1
+    }
+  },
+  "visual": {
+    "Qwen3.5-2B": {
+      "questions": 262,
+      "right": 34.0,
+      "finished": 33.2,
+      "right_and_finished": 21.8,
+      "gained": 0,
+      "lost": 0,
+      "points": 0.0
+    },
+    "Qwen3.5-4B": {
+      "questions": 262,
+      "right": 55.7,
+      "finished": 43.9,
+      "right_and_finished": 35.9,
+      "gained": 73,
+      "lost": 16,
+      "points": 21.8
+    },
+    "Qwen3.5-9B": {
+      "questions": 262,
+      "right": 56.1,
+      "finished": 48.5,
+      "right_and_finished": 40.8,
+      "gained": 77,
+      "lost": 19,
+      "points": 22.1
+    }
+  },
+  "coding": {
+    "Qwen3.5-2B": {
+      "questions": 110,
+      "right": 35.5,
+      "finished": 98.2,
+      "right_and_finished": 35.5,
+      "gained": 0,
+      "lost": 0,
+      "points": 0.0
+    },
+    "Qwen3.5-4B": {
+      "questions": 110,
+      "right": 62.7,
+      "finished": 98.2,
+      "right_and_finished": 62.7,
+      "gained": 35,
+      "lost": 5,
+      "points": 27.3
+    },
+    "Qwen3.5-9B": {
+      "questions": 110,
+      "right": 63.6,
+      "finished": 99.1,
+      "right_and_finished": 63.6,
+      "gained": 38,
+      "lost": 7,
+      "points": 28.2
+    }
+  }
+}
